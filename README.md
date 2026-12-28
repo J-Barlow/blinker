@@ -13,16 +13,24 @@ request times out.
 ![Swift](https://img.shields.io/badge/Swift-SwiftUI-orange)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.png">
-  <img src="docs/demo-light.png" width="900" alt="Blinker's green key icon in the menu bar, its menu showing that Claude Code is asking to fetch from acme/web on github.com with a Stop button, and the notification it posts">
-</picture>
+<p>
+  <img src="docs/popup-commit.png" width="416" alt="Purple pencil for a Git commit requested by Codex on the main branch of blinker">
+  <img src="docs/popup-browser.png" width="416" alt="White key tile for a YubiKey tap while Google Chrome has the key open">
+</p>
+<p>
+  <img src="docs/popup-push.png" width="416" alt="Blue up arrow for Claude Code pushing demo/blinker to GitHub">
+  <img src="docs/popup-ssh.png" width="416" alt="Teal terminal tile for Terminal opening an SSH tunnel to staging.example">
+</p>
 
 </div>
 
 ## Instant popups for macOS
 
-This fork of [Guney’s Blinker](https://github.com/guneysol/blinker) adds click-through banners at the top center of each display. A square shows the action, a circle shows the local app icon, and the text gives the reason when available. Unknowns use a gray question mark. The image above shows the original menu.
+This fork of [Guney’s Blinker](https://github.com/guneysol/blinker) shows a popup at the top center of each display. It lets clicks pass through and leaves keyboard focus where it is.
+
+- **What’s happening?** The square shows the action. A violet pencil means signing, a blue up arrow means pushing, and a teal terminal means SSH.
+- **Which app?** The circle shows the app’s local icon when available. A gray question mark marks an unknown app or action.
+- **Why?** The text can include the repository, branch or destination. The examples above use sample requests.
 
 Blinker watches compatible USB YubiKeys for FIDO2 requests, SSH helper activity and smart-card waits. An SSH helper can open the key before a touch is needed. Browser requests may identify the browser without identifying a website. Standalone 1Password approvals are outside this monitor.
 
@@ -38,7 +46,7 @@ cd blinker
 
 This builds an ad-hoc signed app locally and replaces an existing Blinker installation. It shares the original app’s settings. The included upstream installer downloads Guney’s release, so use the build command above for this fork. To preview without installing, run `./build.sh --open`.
 
-Open the menu bar key → ⋯ → Appearance to customize each action’s colors and symbol or preview a popup. Launch at Login is enabled on first setup and can be turned off in the menu. Touch Chime defaults off. Notifications are optional. Recent activity stays in memory.
+Launch at Login is enabled on first setup and can be turned off in the menu. Touch Chime defaults off. Notifications are optional. Recent activity stays in memory.
 
 **Check it works:** start an SSH login using your key:
 
@@ -52,6 +60,21 @@ wait that never happens. See the [FAQ](#faq) if nothing appears.
 
 > Blinker reports a likely requester. It does not authenticate the requester, verify the SSH
 > server, or authorize an operation. Only touch your key for something you started.
+
+## Customize your popups
+
+Click the **key** in the macOS menu bar, open **⋯ → Appearance**, then choose an action such as **Sign a commit…**.
+
+<p align="center">
+  <img src="docs/appearance.png" width="368" alt="Appearance editor for Sign a commit with a violet tile, automatic icon contrast, a grid of symbols, Reset this action and Preview popup">
+</p>
+
+1. **Choose an action.** Use the **Action** menu to switch between requests. You can give signing a commit and signing a tag different looks.
+2. **Pick the colors.** Set **Tile color** for the square. Leave **Automatic** on for a contrasting black or white symbol, or use **Icon color** to pick your own.
+3. **Choose a symbol.** Click an icon in the grid. This changes the action square. The circle still shows the requesting app.
+4. **Click Preview popup** to see a two-second sample without using your YubiKey. Changes save automatically on this Mac.
+
+**Default icon** restores just the symbol. **Reset this action** restores both the colors and the symbol for the selected action. To reset all actions at once, use **Restore Default Colors** or **Restore Default Icons** in the **Appearance** submenu.
 
 ## Why
 
