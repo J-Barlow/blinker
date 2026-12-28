@@ -11,13 +11,20 @@ if [[ $EUID -eq 0 && "${1:-}" == --install ]]; then
     exit 1
 fi
 
-swift build -c release
+swift build -c release -Xlinker -dead_strip
 
 APP=build/Blinker.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Blinker "$APP/Contents/MacOS/Blinker"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns" # regenerate: swift scripts/make-icon.swift
+# Strip local symbols only from the packaged executable, keeping the build
+# product intact for debugging. Preserve every pixel size through 512 px.
+strip -S -x "$APP/Contents/MacOS/Blinker"
+icon_dir=$(mktemp -d)
+trap 'rm -rf "$icon_dir"' EXIT
+iconutil -c iconset Resources/AppIcon.icns -o "$icon_dir/AppIcon.iconset"
+rm -f "$icon_dir/AppIcon.iconset/icon_512x512@2x.png" "$icon_dir/AppIcon.iconset/icon_256x256@2x.png"
+iconutil -c icns "$icon_dir/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -33,6 +40,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleVersion</key><string>4</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
+    <!-- Keep the prepared popup in memory with a smaller allocation footprint. -->
+    <key>LSEnvironment</key>
+    <dict>
+        <key>MallocSpaceEfficient</key><string>1</string>
+    </dict>
 </dict>
 </plist>
 PLIST

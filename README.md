@@ -20,46 +20,25 @@ request times out.
 
 </div>
 
-**Is it for you?** Blinker is for Macs where a YubiKey (OpenPGP or PIV) signs commits or SSH
-logins through `gpg-agent`, `ssh-agent` or `yubikey-agent`, and the key is set to require a
-touch. FIDO2 keys (`sk-ssh-…` keys, passkeys) aren't supported yet.
+## Instant popups for macOS
 
-**You need** macOS 14 or later, Apple's developer tools (`xcode-select --install`), GnuPG (`brew install gnupg`), and an admin
-account, because macOS only lets admins read the system log that Blinker watches.
+This fork of [Guney’s Blinker](https://github.com/guneysol/blinker) adds click-through banners at the top center of each display. A square shows the action, a circle shows the local app icon, and the text gives the reason when available. Unknowns use a gray question mark. The image above shows the original menu.
+
+Blinker watches compatible USB YubiKeys for FIDO2 requests, SSH helper activity and smart-card waits. An SSH helper can open the key before a touch is needed. Browser requests may identify the browser without identifying a website. Standalone 1Password approvals are outside this monitor.
 
 ## Install
 
-Download the installer from **this repository**, inspect it, then run it:
+On macOS 14 or later with Xcode 16 or newer or its Command Line Tools, review the source and run:
 
 ```bash
-curl -fsSLo blinker-install.sh https://raw.githubusercontent.com/guneysol/blinker/61b634540b79a10cebe8af7a3ee469913dbd0f4a/install.sh
-less blinker-install.sh
-bash blinker-install.sh
+git clone https://github.com/J-Barlow/blinker.git
+cd blinker
+./build.sh --install
 ```
 
-[View the installer](https://github.com/guneysol/blinker/blob/61b634540b79a10cebe8af7a3ee469913dbd0f4a/install.sh) ·
-[Releases](https://github.com/guneysol/blinker/releases) · [Security details](SECURITY.md) ·
-[Uninstall](#update-and-uninstall)
+This builds an ad-hoc signed app locally and replaces an existing Blinker installation. It shares the original app’s settings. The included upstream installer downloads Guney’s release, so use the build command above for this fork. To preview without installing, run `./build.sh --open`.
 
-The URL pins the installer to a reviewed commit in `guneysol/blinker`. It downloads the newest
-stable tag from that same repository and verifies its signature, signing fingerprint and signed
-version name **before checking out or building any release code**. It rejects releases below
-v0.1.3 or your installed version unless you explicitly request a rollback.
-
-It builds Blinker locally, replaces only an existing Blinker installation with the matching app
-identifier, installs to `/Applications` (or `~/Applications` if needed), and opens the app.
-Temporary build files are removed afterwards. It does not use sudo, change key touch policies,
-or edit your SSH/GPG configuration. Internet access is needed to download the source and public
-signing key; normal app operation has no telemetry or network client.
-
-Allow notifications if you want alerts. **Launch at Login is opt-in** in the `⋯` menu.
-The locally built app has an ad-hoc signature; it is **not Developer ID signed or notarized by Apple**.
-Release signatures establish who signed the source, not a guarantee that it has no bugs.
-
-The pinned release-signing fingerprint is:
-`9D81BD4F85757F958E1C2611897F6CFCDBEFF338`.
-A commit-pinned URL cannot protect against a look-alike repository or altered instructions:
-check that the owner and repository are exactly `guneysol/blinker`.
+Open the menu bar key → ⋯ → Appearance to customize each action’s colors and symbol or preview a popup. Launch at Login is enabled on first setup and can be turned off in the menu. Touch Chime defaults off. Notifications are optional. Recent activity stays in memory.
 
 **Check it works:** start an SSH login using your key:
 
@@ -136,8 +115,7 @@ to report a vulnerability.
 <summary><b>I installed it, but nothing happens when I use my key.</b></summary>
 
 Most likely your key doesn't require a touch for that operation, so it never waits. Check with
-`ykman openpgp info` (or `ykman piv info`) and look for "Touch policy". Blinker also can't see
-FIDO2 keys yet. If the menu says "Not watching your key", your account isn't an admin (see
+`ykman openpgp info` (or `ykman piv info`) and look for "Touch policy". Legacy U2F polling and OTP are outside the FIDO2 detector. If the menu says "Not watching your key", your account isn't an admin (see
 below).
 </details>
 
@@ -185,7 +163,7 @@ Stop sends a termination request. “Stop requested” means cancellation is pen
 
 ## Update and uninstall
 
-To update, run the install command again.
+To update, run `git pull --ff-only` and `./build.sh --install` in the checkout.
 
 To uninstall, open the `⋯` menu, turn off **Launch at Login** and choose **Quit Blinker**, then:
 

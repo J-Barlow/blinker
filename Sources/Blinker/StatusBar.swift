@@ -29,8 +29,8 @@ final class StatusBar: NSObject, NSWindowDelegate {
             self.open()
         }
         // Only the icon's inputs; nothing else in Store touches the status button.
-        watching = store.$current.map { $0 != nil }
-            .combineLatest(store.blink.$on, store.$problem.map { $0 != nil })
+        watching = store.$hardwareActive
+            .combineLatest(store.blink.$on, store.$problem.combineLatest(store.$fidoUnavailable).map { $0 != nil || $1 })
             .removeDuplicates { $0 == $1 }
             .sink { [weak self] waiting, blinkOn, problem in
                 self?.setIcon(waiting: waiting, bright: blinkOn, problem: problem)
@@ -41,8 +41,8 @@ final class StatusBar: NSObject, NSWindowDelegate {
         let image = waiting ? Icons.green[bright ? 1 : 0] : problem ? Icons.problem : Icons.idle
         guard item.button?.image !== image else { return }
         item.button?.image = image
-        item.button?.setAccessibilityLabel(waiting ? "Blinker: your key is waiting for a touch"
-                                           : problem ? "Blinker: not watching your key" : "Blinker")
+        item.button?.setAccessibilityLabel(waiting ? "Blinker: security key activity"
+                                           : problem ? "Blinker: some monitoring is unavailable" : "Blinker")
     }
 
     // MARK: - The menu
@@ -135,10 +135,26 @@ final class StatusBar: NSObject, NSWindowDelegate {
             item.representedObject = link
             menu.addItem(item)
         }
+        add("Instant Popups", #selector(togglePopups), on: store.popups)
         add("Notifications", #selector(toggleNotify), on: store.notify)
-        add("Notification Sound", #selector(toggleSound), on: store.sound, enabled: store.notify)
+        add("Touch Chime", #selector(toggleSound), on: store.sound)
+        let types = NSMenu()
+        for kind in AlertKind.allCases {
+            let option = NSMenuItem(title: kind.rawValue, action: #selector(toggleKind(_:)), keyEquivalent: "")
+            option.target = self
+            option.state = store.muted.contains(kind) ? .off : .on
+            types.addItem(option)
+        }
+        let filters = NSMenuItem(title: "Alert Types", action: nil, keyEquivalent: "")
+        filters.submenu = types
+        menu.addItem(filters)
+        let appearance = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
+        appearance.submenu = appearanceMenu()
+        menu.addItem(appearance)
         add("Launch at Login", #selector(toggleLogin), on: store.launchAtLogin)
         menu.addItem(.separator())
+        add("Test Popup", #selector(testPopup))
+        add("Test Chime", #selector(testChime))
         add("Send a Test Notification", #selector(sendTest))
         add("Clear History", #selector(clearHistory), enabled: !store.history.isEmpty)
         menu.addItem(.separator())
@@ -158,9 +174,70 @@ final class StatusBar: NSObject, NSWindowDelegate {
         let below = anchor.isFlipped ? anchor.bounds.maxY + 4 : anchor.bounds.minY - 4
         menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: below), in: anchor) // returns when it closes
         settingsOpen = false
-        panel?.makeKey()
+        if panel?.isVisible == true { panel?.makeKey() }
     }
 
+    private let colors = PopupColors()
+    private var appearanceWindow: NSWindow?
+
+    func appearanceMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(.sectionHeader(title: "Colors and icons"))
+        for role in IconRole.allCases {
+            let item = NSMenuItem(title: role.rawValue + "…", action: #selector(editAppearance(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = role.rawValue
+            let color = colors.color(role)
+            item.image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+                color.setFill()
+                NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 14, height: 14)).fill()
+                return true
+            }
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Restore Default Colors", action: #selector(resetColors), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Restore Default Icons", action: #selector(resetIcons), keyEquivalent: "").target = self
+        return menu
+    }
+
+    @objc private func editAppearance(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String, let role = IconRole(rawValue: key) else { return }
+        close()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let window = self.appearanceWindow ?? NSWindow(contentRect: .zero,
+                styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.title = "Blinker Appearance"
+            let host = NSHostingView(rootView: AppearanceEditor(role: role, colors: self.colors, store: self.store))
+            window.contentView = host
+            window.setContentSize(host.fittingSize)
+            if self.appearanceWindow == nil { window.center() }
+            self.appearanceWindow = window
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    @objc private func resetColors() {
+        appearanceWindow?.close()
+        colors.reset()
+        store.updateColors()
+    }
+
+    @objc private func resetIcons() {
+        appearanceWindow?.close()
+        colors.resetIcons()
+        store.updateColors()
+    }
+
+    @objc private func toggleKind(_ sender: NSMenuItem) {
+        if let kind = AlertKind(rawValue: sender.title) { store.toggle(kind) }
+    }
+    @objc private func testPopup() { close(); store.previewPopup() }
+    @objc private func testChime() { store.previewChime() }
+    @objc private func togglePopups() { store.popups.toggle() }
     @objc private func toggleNotify() { store.notify.toggle() }
     @objc private func toggleSound() { store.sound.toggle() }
     @objc private func toggleLogin() { store.setLaunchAtLogin(!store.launchAtLogin) }

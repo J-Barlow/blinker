@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import ServiceManagement
 
 @main
 enum Main {
@@ -9,6 +10,14 @@ enum Main {
         switch args.first {
         case "--who": CLI.who()
         case "--watch": CLI.watch()
+        case "--login-status":
+            switch SMAppService.mainApp.status {
+            case .enabled: print("enabled")
+            case .requiresApproval: print("approval needed")
+            case .notRegistered: print("not registered")
+            case .notFound: print("not found")
+            @unknown default: print("unknown")
+            }
         case "--version": print(CLI.version)
         case "--snapshot": MainActor.assumeIsolated { Snapshot.run(Array(args)) }
         case "--help", "-h": CLI.help()
@@ -97,7 +106,7 @@ enum CLI {
         print("""
         Blinker \(version): shows who wants your YubiKey touched, and why.
 
-        Usage: Blinker [--who | --watch | --snapshot out.png [--demo] [--dark] [--scene] | --version]
+        Usage: Blinker [--who | --watch | --snapshot out.png [--demo] [--dark] [--scene] | --login-status | --version]
           (no flags)  run the menu bar app
           --who       list programs connected to your key's agent right now
           --watch     print touch waits as they happen, with who asked (Ctrl-C to quit)

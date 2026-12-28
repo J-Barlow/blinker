@@ -59,7 +59,8 @@ final class TouchWatcher: @unchecked Sendable {
     func stop() {
         queue.sync {
             quitting = true
-            process?.terminate()
+            quietTimer?.cancel()
+            if process?.isRunning == true { process?.terminate() }
         }
     }
 
@@ -80,6 +81,7 @@ final class TouchWatcher: @unchecked Sendable {
     }
 
     private func launch() {
+        guard !quitting else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/log")
         p.arguments = Self.arguments
@@ -131,7 +133,7 @@ final class TouchWatcher: @unchecked Sendable {
     private func relaunch(after status: Int32, reason: String) {
         process = nil
         guard !quitting else { return }
-        if waiting { finish() }
+        if !pulses.isEmpty { finish() }
         let now = Date()
         restarts = restarts.filter { now.timeIntervalSince($0) < 60 } + [now]
         // macOS lets only admin accounts stream the log; there's no point retrying that.

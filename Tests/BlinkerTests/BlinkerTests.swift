@@ -195,7 +195,7 @@ private func proc(_ exe: String, _ argv: [String], name: String? = nil, started:
             let request = Request(pid: 1, started: now, exe: "/usr/bin/ssh", knownLocation: true,
                                   who: nil, action: "connect", command: "ssh", place: nil, host: host)
             let notice = Store.notificationText(Wait(began: now, requests: [request], looked: true))
-            #expect(notice.title == "YubiKey needs a touch. Check first")
+            #expect(notice.title == "YubiKey activity")
             #expect(notice.body.hasPrefix("Requested host:"))
         }
         #expect(Store.notificationText(Wait(began: now, requests: [Request.demo.with(started: now)], looked: true)).body
@@ -322,10 +322,10 @@ extension Request {
     @Test func cancellationWarningSurvivesClientDeparture() {
         let request = Request.demo
         var wait = Wait(began: Date(), requests: [request], looked: true, stopped: [request.id])
-        #expect(Store.notificationText(wait).title.contains("don’t touch"))
+        #expect(Store.notificationText(wait).title == "Cancellation requested")
         _ = wait.refreshRequests([])
-        #expect(Store.notificationText(wait).title.contains("don’t touch"))
-        #expect(Store.notificationText(wait).body.contains("times out"))
+        #expect(Store.notificationText(wait).title == "Cancellation requested")
+        #expect(Store.notificationText(wait).body.contains("still processing"))
     }
 }
 

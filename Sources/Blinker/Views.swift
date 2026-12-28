@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 
+// Use the property wrapper on Command Line Tools installs without SwiftUIMacros.
+typealias ViewState<Value> = SwiftUI.State<Value>
+
 /// Laid out like the system's own menu bar menus (Wi-Fi, Bluetooth): the system font in two
 /// weights, gray symbol circles, hairline dividers, and one colored element: the circle of a
 /// request that is waiting on your key right now.
@@ -12,7 +15,8 @@ private enum Metrics {
 
 struct MenuView: View {
     @EnvironmentObject var store: Store
-    @State private var showAll = false
+    @ViewState private var showAll = false
+    @ViewState private var agentsOnly = false
     /// Lets the panel follow the content's height (the menu is not a SwiftUI window).
     var onSizeChange: () -> Void = {}
     /// Opens the settings menu. A native NSMenu, owned by StatusBar: a SwiftUI Menu inside the
@@ -21,9 +25,19 @@ struct MenuView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let active = store.activeAlert, store.current == nil || store.sshDetail != nil ||
+                store.fidoWaiting {
+                Row(symbol: active.iconRole.symbol,
+                    title: active.title, detail: active.detail, wraps: true)
+                separator
+            }
+            if store.fidoUnavailable {
+                Row(symbol: "exclamationmark.triangle", title: "FIDO2 monitoring unavailable", detail: "Blinker will retry automatically.", wraps: true)
+                separator
+            }
             if let wait = store.current {
                 // Says plainly what this section is, in the same words as the notification.
-                Text("Your key is waiting for a touch")
+                Text("Smart card is waiting")
                     .font(.system(size: 13, weight: .semibold))
                     .padding(.horizontal, Metrics.inset)
                     .padding(.vertical, 3)
@@ -31,13 +45,13 @@ struct MenuView: View {
                 Waiting(wait: wait)
                 separator
             } else if let problem = store.problem {
-                Row(symbol: "exclamationmark.triangle", title: "Not watching your key", detail: problem, wraps: true,
+                Row(symbol: "exclamationmark.triangle", title: "Smart-card monitoring unavailable", detail: problem, wraps: true,
                     action: ("Try Again", { store.retry() }))
                 separator
             }
             if store.notificationsOff {
                 Row(symbol: "bell.slash", title: "Notifications are off",
-                    detail: "Blinker can't alert you until they're on.", wraps: true,
+                    detail: "Instant popups work independently.", wraps: true,
                     action: ("Turn On", { store.openNotificationSettings() }))
                 separator
             }
@@ -58,32 +72,35 @@ struct MenuView: View {
     }
 
     @ViewBuilder private var history: some View {
+        let entries = agentsOnly ? store.history.filter { $0.activity?.agent != nil } : store.history
         HStack {
             Text("Recent")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            Button(agentsOnly ? "Show all" : "AI only") { agentsOnly.toggle() }
+                .buttonStyle(.plain).font(.caption).foregroundStyle(Color.accentColor)
             SettingsButton(action: onSettings)
         }
         .padding(.horizontal, Metrics.inset)
         .padding(.vertical, 1)
-        if store.history.isEmpty {
-            Text("No requests yet")
+        if entries.isEmpty {
+            Text(agentsOnly ? "No identified AI requests yet" : "No requests yet")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, Metrics.inset)
                 .padding(.vertical, 3)
         } else {
-            let shown = showAll ? store.history : Array(store.history.prefix(5))
+            let shown = showAll ? entries : Array(entries.prefix(5))
             // Scrolls once it's taller than about eight rows, so it always fits on screen.
             ScrollView {
                 VStack(spacing: 0) { ForEach(shown) { HistoryRow(wait: $0) } }
             }
             .scrollIndicators(.never)
-            .frame(height: CGFloat(min(shown.count, 8)) * 42)
-            if store.history.count > 5 {
-                Button(showAll ? "Show Less" : "Show All (\(store.history.count))") { showAll.toggle() }
+            .frame(height: CGFloat(max(2, min(shown.count, 7))) * 46)
+            if entries.count > 5 {
+                Button(showAll ? "Show Less" : "Show All (\(entries.count))") { showAll.toggle() }
                     .buttonStyle(RowButtonStyle())
             }
         }
@@ -99,10 +116,10 @@ private struct Waiting: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if !wait.stopped.isEmpty {
-                Text("Cancellation requested — don’t touch")
+                Text("Cancellation requested")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
                     .padding(.horizontal, Metrics.inset)
-                Text("Wait for blinking to stop. The key may still be processing the canceled request until it times out.")
+                Text("The key is still processing the request.")
                     .font(.system(size: 11)).padding(.horizontal, Metrics.inset)
             }
             if let likely = wait.likely {
@@ -113,8 +130,8 @@ private struct Waiting: View {
                 Row(symbol: "hourglass", active: true, title: "Client disconnected",
                     detail: "Waiting for the key to finish.", wraps: true)
             } else if wait.fresh.isEmpty {
-                Row(symbol: "key.horizontal.fill", active: true, title: "No program Blinker can see is asking",
-                    detail: "Don't touch your key unless you started something.", wraps: true)
+                Row(symbol: "key.horizontal.fill", active: true, title: "Source unknown",
+                    detail: "No connected app identified.", wraps: true)
             } else {
                 // Several asked at once. The touch goes to whichever one your key's agent is
                 // serving, which can't be seen from outside, so list them all as candidates.
@@ -164,7 +181,7 @@ private struct Waiting: View {
     @ViewBuilder private func stop(_ request: Request, stopped: Bool) -> some View {
         if stopped {
             Text("Stop requested").font(.system(size: 11)).foregroundStyle(.orange)
-                .help("Termination requested, not confirmed. The process may ignore it. Do not touch your key while cancellation is pending.")
+                .help("Termination requested, not confirmed. The process may ignore it.")
         } else if store.stopFailed == request.id {
             Text("Couldn't stop").font(.system(size: 11)).foregroundStyle(.secondary)
         } else {
@@ -209,7 +226,6 @@ private struct Connected: View {
         var parts = [request.who ?? "Unrecognized program"]
         parts.append(idle ? "idle since \(request.started.formatted(date: .omitted, time: .shortened))" : "also connected")
         if stopped { parts.append("stop requested") }
-        if !request.warnings.isEmpty { parts.append("check this") }
         if store.stopFailed == request.id { parts.append("couldn't stop") }
         return parts.joined(separator: " · ")
     }
@@ -219,13 +235,17 @@ private struct Connected: View {
 
 private struct HistoryRow: View {
     let wait: Wait
+    @ViewState private var expanded = false
 
     var body: some View {
         HStack(spacing: 10) {
-            Circle_(symbol: wait.likely?.symbol ?? "questionmark")
+            Circle_(symbol: wait.likely?.symbol ?? (wait.activity == nil ? "questionmark" : "key.fill"))
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 13)).lineLimit(1)
-                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(title).font(.system(size: 13)).lineLimit(expanded ? nil : 1)
+                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(expanded ? nil : 1).truncationMode(.middle)
+                if expanded {
+                    Text(wait.began, style: .time).font(.caption).foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             TimelineView(.everyMinute) { _ in
@@ -235,13 +255,19 @@ private struct HistoryRow: View {
             }
         }
         .modifier(RowChrome())
-        .help(wait.likely.map { "\($0.headline)\n\($0.command)" } ?? wait.requests.map(\.headline).joined(separator: "\n"))
+        .contentShape(Rectangle())
+        .onTapGesture { expanded.toggle() }
+        .help("Click to show or hide details")
         .accessibilityElement(children: .combine)
     }
 
-    private var title: String { wait.summary }
+    private var title: String { wait.activity?.title ?? wait.summary }
 
     private var detail: String {
+        if let activity = wait.activity {
+            return activity.detail.replacingOccurrences(of: "\n", with: " · ") + " · " + activity.kind.rawValue
+        }
+        if expanded, wait.likely != nil { return Activity.card(wait).detail }
         var parts: [String] = []
         if let likely = wait.likely {
             parts.append(likely.who ?? "Unrecognized program")
@@ -326,7 +352,7 @@ extension Request {
 /// Rows highlight on hover like system menu items.
 private struct RowChrome: ViewModifier {
     var pressed = false
-    @State private var hovering = false
+    @ViewState private var hovering = false
 
     func body(content: Content) -> some View {
         content

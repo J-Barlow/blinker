@@ -25,6 +25,8 @@ struct Request: Identifiable, Equatable {
     var host: String? = nil
     /// A program that started the asker from a temporary or download folder, if any.
     var launcher: String? = nil
+    var gitSigning = false
+    var artwork: SourceArtwork?
 
     var headline: String { "\(who ?? "A program") wants to \(action)" }
 
@@ -108,14 +110,16 @@ enum Requests {
             who: origin(chain),
             // Over SSH, ssh's own remote command says exactly what happens on the server
             // ("git-receive-pack 'org/repo'"), so it beats git's subcommand.
-            action: (tool.kind == .ssh ? tool.action : nil)
+            action: (tool.kind == .ssh ? tool.action.map { Git.transfer($0, command: git?.sub.first) } : nil)
                 ?? git.map { Git.action($0.sub) }
                 ?? tool.action
                 ?? "use your key (\(Sanitize.clean(requester.exe.basename, limit: 40)))",
             command: "Command arguments hidden for privacy",
             place: Place.describe(cwd: shown.cwd.isEmpty ? requester.cwd : shown.cwd),
             host: tool.kind == .ssh ? SSH.parse(requester.argv)?.displayHost : nil,
-            launcher: launcher.map { Sanitize.clean($0.exe, limit: 120, keepEnd: true) }
+            launcher: launcher.map { Sanitize.clean($0.exe, limit: 120, keepEnd: true) },
+            gitSigning: git != nil && (tool.kind == .sshKeygen || tool.kind == .gpg),
+            artwork: SourceArtwork.origin(chain)
         )
     }
 
@@ -147,6 +151,7 @@ enum Requests {
 
     // MARK: - Who started it
 
+    static let onePasswordSigner = "/Applications/1Password.app/Contents/MacOS/op-ssh-sign"
     static let agentNames: [String: String] = [
         "claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "opencode": "opencode",
         "aider": "Aider", "amp": "Amp", "cursor-agent": "Cursor Agent", "droid": "Droid", "goose": "Goose",
@@ -155,15 +160,32 @@ enum Requests {
     private static let runtimes: Set<String> = ["node", "bun", "deno", "python", "python3"]
 
     /// The nearest AI agent above the request, else the app it runs in (Ghostty, Cursor…).
-    static func origin(_ chain: [Proc]) -> String? {
+    static func agent(_ chain: [Proc]) -> String? {
         for p in chain {
             let exe = p.exe.basename.lowercased()
+            if p.exe.contains(".app/Contents/MacOS/"), appName(p.exe) != nil { continue }
             if let name = agentNames[exe] { return name }
+            // The native CLI symlink resolves to a version number on macOS.
+            if p.exe.hasPrefix(NSHomeDirectory() + "/.local/share/claude/versions/"),
+               !exe.isEmpty, exe.first?.isNumber == true { return "Claude Code" }
+            if ["codex-aarch64-apple-darwin", "codex-x86_64-apple-darwin"].contains(exe) { return "Codex" }
+            if runtimes.contains(exe), p.argv.count > 1 {
+                let script = p.argv[1]
+                if script.hasSuffix("/@anthropic-ai/claude-code/cli.js") { return "Claude Code" }
+                if script.hasSuffix("/@openai/codex/bin/codex.js") { return "Codex" }
+                if script.hasSuffix("/@google/gemini-cli/dist/index.js") { return "Gemini CLI" }
+            }
             if runtimes.contains(exe), p.argv.count > 1, let name = agentNames[p.argv[1].basename.lowercased()] {
                 return name
             }
         }
+        return nil
+    }
+
+    static func origin(_ chain: [Proc]) -> String? {
+        if let agent = agent(chain) { return agent }
         for p in chain {
+            if p.exe == onePasswordSigner { continue }
             if let app = appName(p.exe) { return Sanitize.clean(app, limit: 40) }
         }
         return nil
@@ -173,7 +195,7 @@ enum Requests {
     /// system Applications folders count, so a bundle named "Ghostty.app" elsewhere doesn't.
     static func appName(_ exe: String) -> String? {
         // Not ~/Applications: anything running as you can write there.
-        let folders = ["/Applications/", "/System/Applications/"]
+        let folders = ["/Applications/", "/System/Applications/Utilities/", "/System/Applications/"]
         guard let folder = folders.first(where: exe.hasPrefix) else { return nil }
         guard let first = exe.dropFirst(folder.count).split(separator: "/").first, first.hasSuffix(".app") else { return nil }
         return String(first.dropLast(4))
@@ -193,6 +215,7 @@ struct Tool {
         self.proc = proc
         switch proc.exe.basename {
         case "ssh": kind = .ssh
+        case "op-ssh-sign" where proc.exe == Requests.onePasswordSigner: kind = .sshKeygen
         case "ssh-keygen": kind = .sshKeygen
         case "gpg", "gpg2": kind = .gpg
         case "git": kind = .git
@@ -211,6 +234,7 @@ struct Tool {
     /// Where Apple and package managers install real tools. Homebrew's prefix is writable by
     /// you, so this means "not somewhere odd like /tmp", not "untampered".
     static func isKnownLocation(_ exe: String) -> Bool {
+        if exe == Requests.onePasswordSigner { return true }
         let prefixes = [
             "/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/", "/usr/libexec/", "/System/",
             "/Library/Developer/CommandLineTools/", "/Applications/Xcode.app/",
@@ -250,7 +274,7 @@ struct Tool {
     var action: String? {
         switch kind {
         case .ssh: return SSH.parse(proc.argv)?.action
-        case .sshKeygen: return proc.argv.contains("-Y") ? "sign with your SSH key" : nil
+        case .sshKeygen: return proc.argv.dropFirst().starts(with: ["-Y", "sign"]) ? "sign with your SSH key" : nil
         case .gpg: return GPG.action(proc.argv)
         default: return nil
         }
@@ -275,6 +299,18 @@ enum Git {
         }
         guard i < argv.count else { return nil }
         return Array(argv[i...])
+    }
+
+    // A pull or clone can use the same SSH fetch operation. Keep the real remote
+    // target and refine only a matching read from a recognized Git parent.
+    static func transfer(_ action: String, command: String?) -> String {
+        guard action.hasPrefix("fetch from ") else { return action }
+        let target = action.dropFirst("fetch from ".count)
+        switch command {
+        case "clone": return "clone " + target
+        case "pull": return "pull from " + target
+        default: return action
+        }
     }
 
     static func action(_ sub: [String]) -> String {
