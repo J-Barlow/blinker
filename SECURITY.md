@@ -52,6 +52,11 @@ or the key disconnects. Cancel browser and SSH security-key prompts in the app t
 - The app stores preferences locally and keeps up to 20 recent entries in memory. Clear them with **⋯ → Clear History** or quit. Popups, the menu and local macOS notifications can show the agent, launcher, project, branch or host. Blinker closes the menu and hides popups on lock, clears pending and delivered alerts, and checks that lock-screen delivery is disabled before posting a native notification. Otherwise, activity alerts use a desktop panel. A display wake alone cannot clear a lock signal. Stop actions use a random notification identifier. The process ID and start time stay in Blinker’s memory. macOS controls notification retention. Remember this when sharing a display.
 - The app has no network client or telemetry. App icons come from local files. Menu links open in your browser. The app writes fixed event descriptions, counts, flags and numeric status codes to its log. The built-in diagnostic commands omit client identifiers. Screenshots and raw system log exports can include extra information supplied by macOS or other apps.
 
+Custom alerts store the chosen app label, action, nickname and appearance in local
+preferences. Clearing Recent leaves these rules in place. Delete them in Appearance.
+Labels can be imitated and the same rule can match different hosts or sites. The
+nickname stays visible in Minimal mode. Never include secrets in a nickname.
+
 ## Build provenance
 
 Use the [fork build instructions](README.md#install). The app is signed

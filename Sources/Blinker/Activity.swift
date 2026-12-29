@@ -32,6 +32,8 @@ struct Activity: Equatable {
     var sourceLine: String?
     var project: String?
     var multipleSources = false
+    var matchApp: String?
+    var customID: UUID?
 
     func displayed(_ privacy: AlertPrivacy) -> Self {
         guard privacy != .detailed, let sourceLine else { return self }
@@ -112,7 +114,7 @@ struct Activity: Equatable {
                     artwork: r.artwork,
                     operation: operation ?? (r.kind == .connect ? .ssh : nil),
                     destination: git && caution == nil ? r.host.map { Sanitize.clean(Sanitize.redactTokens($0), limit: 100) } : nil,
-                    caution: caution, sourceLine: sourceLine, project: project)
+                    caution: caution, sourceLine: sourceLine, project: project, matchApp: source)
     }
 
     static func card(_ wait: Wait, privacy: AlertPrivacy = .detailed) -> Self {

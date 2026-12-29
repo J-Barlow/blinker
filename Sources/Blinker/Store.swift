@@ -238,6 +238,15 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         }
     }
 
+    let customAlerts = CustomAlerts()
+    var editCustomAlert: ((AlertMatch) -> Void)?
+
+    func customAlertChanged() {
+        objectWillChange.send()
+        refreshAlerts()
+        banner.updateColors()
+    }
+
     private let banner = TouchBanner()
     @Published private(set) var fidoWaiting = false
     @Published private(set) var fidoUnavailable = false {
@@ -287,12 +296,15 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         let items = [sshDetail, fidoDetail, card].compactMap { $0 }
         let hardware = sshDetail != nil || fidoWaiting || card != nil
         let combined = Activity.combined(items, muted: [])
-        let visible: Activity?
+        var visible: Activity?
         if banner.hiddenForPrivacy { visible = nil }
         else if let sshDetail, !sshDetail.checking, alertPrivacy != .detailed {
             // Reduce SSH before grouping. FIDO has no project or destination.
             visible = Activity.combined([sshDetail.displayed(alertPrivacy), fidoDetail, card].compactMap { $0 }, muted: muted)
         } else { visible = muted.isEmpty ? combined : Activity.combined(items, muted: muted) }
+        if let resolved = visible, !resolved.checking, !customAlerts.rules.isEmpty {
+            visible = customAlerts.applying(to: resolved)
+        }
         if popups { banner.activity = visible }
         if activeAlert != combined { activeAlert = combined }
         if hardware != hardwareActive {
@@ -680,7 +692,7 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         center.removeDeliveredNotifications(withIdentifiers: [id.uuidString])
     }
 
-    func previewPopup(_ role: IconRole? = nil) { banner.test(role) }
+    func previewPopup(_ role: IconRole? = nil, custom: CustomAlert? = nil) { banner.test(role, custom: custom) }
     func updateColors() { banner.updateColors() }
     func previewChime() { chime?.play() }
 

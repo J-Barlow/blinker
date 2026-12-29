@@ -238,6 +238,7 @@ private struct Connected: View {
 // MARK: - History
 
 private struct HistoryRow: View {
+    @EnvironmentObject var store: Store
     let wait: Wait
     @ViewState private var expanded = false
 
@@ -249,6 +250,12 @@ private struct HistoryRow: View {
                 Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(expanded ? nil : 1).truncationMode(.middle)
                 if expanded {
                     Text(wait.began, style: .time).font(.caption).foregroundStyle(.secondary)
+                    if let match = wait.activity?.alertMatch {
+                        Button(store.customAlerts.rules[match] == nil ? "Create Custom Alert…" : "Edit Custom Alert…") {
+                            store.editCustomAlert?(match)
+                        }
+                        .buttonStyle(.link).font(.caption)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -262,7 +269,7 @@ private struct HistoryRow: View {
         .contentShape(Rectangle())
         .onTapGesture { expanded.toggle() }
         .help("Click to show or hide details")
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: expanded ? .contain : .combine)
     }
 
     private var title: String { wait.activity?.title ?? wait.summary }

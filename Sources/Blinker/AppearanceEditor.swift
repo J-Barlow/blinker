@@ -6,14 +6,21 @@ struct AppearanceEditor: View {
     let colors: PopupColors
     let store: Store
 
+    let match: AlertMatch?
+    let close: () -> Void
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Picker("Action", selection: $role) {
-                ForEach(IconRole.allCases, id: \.self) { item in
-                    Text(item.rawValue).tag(item)
+            if let match {
+                CustomStyle(match: match, colors: colors, store: store, close: close)
+            } else {
+                Picker("Action", selection: $role) {
+                    ForEach(IconRole.allCases, id: \.self) { item in
+                        Text(item.rawValue).tag(item)
+                    }
                 }
+                ActionStyle(role: role, colors: colors, store: store).id(role)
             }
-            ActionStyle(role: role, colors: colors, store: store).id(role)
         }
         .padding(20)
         .frame(width: 368)
@@ -22,7 +29,56 @@ struct AppearanceEditor: View {
 }
 
 @MainActor
+private struct CustomStyle: View {
+    let match: AlertMatch
+    let colors: PopupColors
+    let store: Store
+    let close: () -> Void
+    @ViewState var name: String
+    @ViewState var saved: CustomAlert?
+
+    init(match: AlertMatch, colors: PopupColors, store: Store, close: @escaping () -> Void) {
+        self.match = match
+        self.colors = colors
+        self.store = store
+        self.close = close
+        let rule = store.customAlerts.rules[match]
+        _saved = ViewState(initialValue: rule)
+        _name = ViewState(initialValue: rule?.name ?? "")
+    }
+
+    var body: some View {
+        Text(match.app + " · " + match.role.rawValue).font(.headline)
+        Text("Applies to this app and action across all projects and sites. The name appears at every privacy level.")
+            .font(.caption).foregroundStyle(.secondary)
+        HStack {
+            TextField("Alert name", text: $name)
+            Button(saved == nil ? "Create" : "Rename") {
+                store.customAlerts.save(match, name: name)
+                saved = store.customAlerts.rules[match]
+                name = saved?.name ?? ""
+                store.customAlertChanged()
+            }
+            .disabled(Sanitize.clean(name, limit: 40).isEmpty || name == saved?.name)
+            .keyboardShortcut(.defaultAction)
+        }
+        ActionStyle(role: match.role, colors: saved.map { colors.scoped($0.id) } ?? colors, store: store, custom: saved)
+            .id(saved?.id).disabled(saved == nil)
+        HStack {
+            Button("Delete Alert", role: .destructive) {
+                store.customAlerts.remove(match)
+                store.customAlertChanged()
+                close()
+            }.disabled(saved == nil)
+            Spacer()
+            Button("Done", action: close)
+        }
+    }
+}
+
+@MainActor
 private struct ActionStyle: View {
+    let custom: CustomAlert?
     let role: IconRole
     let colors: PopupColors
     let store: Store
@@ -30,7 +86,8 @@ private struct ActionStyle: View {
     @ViewState private var ink: NSColor?
     @ViewState private var symbol: String?
 
-    init(role: IconRole, colors: PopupColors, store: Store) {
+    init(role: IconRole, colors: PopupColors, store: Store, custom: CustomAlert? = nil) {
+        self.custom = custom
         self.role = role
         self.colors = colors
         self.store = store
@@ -107,7 +164,7 @@ private struct ActionStyle: View {
                 store.updateColors()
             }
             Spacer()
-            Button("Preview popup") { store.previewPopup(role) }
+            Button("Preview popup") { store.previewPopup(role, custom: custom) }
         }
     }
 

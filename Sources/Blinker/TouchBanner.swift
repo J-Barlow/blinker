@@ -17,6 +17,7 @@ final class TouchBanner {
         }
     }
     private var sampleRole: IconRole?
+    private var sampleAlert: CustomAlert?
     private let colors = PopupColors()
 
     private var keepPrepared = false
@@ -48,9 +49,10 @@ final class TouchBanner {
         if keepPrepared && activity == nil && !testing { prepare() } else { render() }
     }
 
-    func test(_ role: IconRole? = nil) {
+    func test(_ role: IconRole? = nil, custom: CustomAlert? = nil) {
         guard !hiddenForPrivacy else { return }
         sampleRole = role
+        sampleAlert = custom
         testing = true
         render()
         preview?.invalidate()
@@ -70,7 +72,7 @@ final class TouchBanner {
     private func render(preparing: Bool = false) {
         guard !hiddenForPrivacy else { return }
         let initial = preparing ? Activity.checking(.fido) : nil
-        guard let message = initial ?? activity?.popup ?? (testing ? Activity(kind: .fido, title: "Blinker test",
+        guard let message = initial ?? activity?.popup ?? (testing ? Activity(kind: .fido, title: sampleAlert?.name ?? "Blinker test",
                 detail: sampleRole?.rawValue ?? "This is a preview.", artwork: .application("/System/Applications/Utilities/Terminal.app")) : nil) else {
             for panel in panels where panel.isVisible { panel.orderOut(nil) }
             // Clear the previous source and reason while hidden. The next FIDO
@@ -128,9 +130,11 @@ final class TouchBanner {
             }
         }
         let role = !preparing && activity == nil ? sampleRole ?? .fido : message.iconRole
-        let fill = colors.color(role)
-        let foreground = colors.ink(role) ?? PopupColors.automaticInk(fill)
-        let glyph = colors.image(role)
+        let customID = !preparing && activity == nil ? sampleAlert?.id : message.customID
+        let palette = customID.map { colors.scoped($0) } ?? colors
+        let fill = palette.color(role)
+        let foreground = palette.ink(role) ?? PopupColors.automaticInk(fill)
+        let glyph = palette.image(role)
         let source = message.artwork
         let image = source?.cached
         if let source, image == nil, loading != source {

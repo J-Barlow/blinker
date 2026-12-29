@@ -38,6 +38,7 @@ relaunch from there. It quits a running copy and shares its preferences.
 | Processes, agent sockets, Git and SSH interpretation | Processes.swift, Requests.swift, TouchReason.swift |
 | Combining signals, alert priority, history and Stop | Activity.swift, Store.swift |
 | Popup panels and local app icons | TouchBanner.swift, SourceArtwork.swift |
+| Custom alert matching, storage and tests | CustomAlerts.swift, [CustomAlertTests.swift](Tests/BlinkerTests/CustomAlertTests.swift) |
 | Action colors, symbols and previews | PopupColors.swift, AppearanceEditor.swift |
 | Menu bar, settings and activity details | StatusBar.swift, Views.swift |
 | Startup, command-line tools and demo scenes | BlinkerApp.swift, DemoScene.swift |
@@ -48,6 +49,7 @@ relaunch from there. It quits a running copy and shares its preferences.
 2. **Overlapping requests.** Keep all connected smart-card candidates visible. Check unknown sources, multiple clients, muted categories and cancellation priority. Preserve the ownership, start time and connection checks in `Store.stop`.
 3. **Idle behavior.** Check with the key unplugged, connected but idle, and waiting. The SSH watcher samples briefly after a client change. It rechecks every 50 ms while the helper is open or device event registration has failed. Exercise that fallback separately from normal idle operation.
 4. **Popup behavior.** Try **⋯ → Test Popup** and an Appearance preview. Check focus, click-through, contrast, long labels and multiple displays. Test reconnect and wake for watcher changes.
+5. **Custom alerts.** Create a rule from Recent, preview it and restart the app. Check that the same action in another app keeps its usual style. Rename and delete the rule under Appearance. Keep the initial hardware alert independent of rule matching and keep warning text visible.
 
 Add regression cases in [Tests/BlinkerTests](Tests/BlinkerTests). For a pull
 request, target [J-Barlow/blinker](https://github.com/J-Barlow/blinker) for
@@ -84,7 +86,7 @@ belong to the original project.
 The installer pins the dedicated Blinker SSH release key. Verify the key
 against your intended release identity before publishing. Update both version
 strings and increment the bundle build number for a new release. Sign an
-annotated tag matching the app version, for example `git -c gpg.format=ssh -c user.signingkey=/path/to/release-key tag -s v0.2.0 -m "Blinker v0.2.0"`.
+annotated tag matching the app version, for example `git -c gpg.format=ssh -c user.signingkey=/path/to/release-key tag -s v0.2.1 -m "Blinker v0.2.1"`.
 Publishing is a separate step. Verify the published tag with a reviewed
 installer using `bash install.sh --verify-only` before sharing it.
 

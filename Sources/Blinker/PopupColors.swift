@@ -1,6 +1,6 @@
 import AppKit
 
-enum IconRole: String, CaseIterable {
+enum IconRole: String, CaseIterable, Codable {
     case commit = "Sign a commit"
     case tag = "Sign a tag"
     case sshSign = "Sign with SSH"
@@ -152,6 +152,14 @@ extension Activity {
 
 struct PopupColors {
     private let defaults: UserDefaults
+    private var scope: String?
+
+    func scoped(_ id: UUID) -> Self {
+        var copy = self
+        copy.scope = id.uuidString
+        return copy
+    }
+
     init(_ defaults: UserDefaults = .standard) {
         self.defaults = defaults
         // Copy legacy choices once so editing one action never changes its siblings.
@@ -168,9 +176,9 @@ struct PopupColors {
         }
     }
 
-    private func key(_ role: IconRole) -> String { "popup.icon." + role.rawValue }
-    private func inkKey(_ role: IconRole) -> String { "popup.ink." + role.rawValue }
-    private func symbolKey(_ role: IconRole) -> String { "popup.symbol." + role.rawValue }
+    private func key(_ role: IconRole) -> String { "popup.icon." + (scope ?? role.rawValue) }
+    private func inkKey(_ role: IconRole) -> String { "popup.ink." + (scope ?? role.rawValue) }
+    private func symbolKey(_ role: IconRole) -> String { "popup.symbol." + (scope ?? role.rawValue) }
 
     private func decode(_ rgb: Int) -> NSColor {
         NSColor(srgbRed: CGFloat(rgb >> 16 & 255) / 255,

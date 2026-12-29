@@ -24,6 +24,8 @@ See the likely action and app without switching windows. This is
 
 </div>
 
+**New in [v0.2.1](docs/releases/v0.2.1.md)** — [Create a custom alert](#create-a-custom-alert) for a specific app and action from Recent.
+
 ## Why this fork exists
 
 Güney built Blinker to answer a question a blinking key can’t answer on its own.
@@ -124,6 +126,22 @@ in the menu. Amber warnings explain unusual programs, temporary launchers and SS
 options. Monitoring notices distinguish USB failures from smart-card log access or
 stream failures. Raw system errors stay out of notifications.
 
+## Create a custom alert
+
+Open the key menu, expand an identified request in **Recent** and choose
+**Create Custom Alert**. Enter a name, click **Create**, then choose a color
+and symbol. Use **Preview popup** to check it. Reopen the rule in **⋯ → Appearance**
+to rename or delete it, even after clearing Recent.
+
+A rule matches the displayed app label and action across projects, hosts and sites.
+For example, a push from Terminal can have a different style from a push from
+another app. A browser tap cannot distinguish individual sites. The name appears
+alongside the original action at every privacy level, including in native notifications.
+Colors and icons apply to instant popups. Choose a name safe for screen sharing.
+
+Warnings, ambiguous sources and unidentified requests keep the built-in display.
+Blinker skips matching while it identifies the app. A custom label never verifies a requester.
+
 ## Customize your popups
 
 Click the **key** in the macOS menu bar, open **⋯ → Appearance**, then choose an action such as **Sign a commit…**.
@@ -137,7 +155,7 @@ Click the **key** in the macOS menu bar, open **⋯ → Appearance**, then choos
 3. **Choose a symbol.** Click an icon in the grid. This changes the action square. The circle still shows the requesting app.
 4. **Click Preview popup** to see a two-second sample without using your YubiKey. Changes save automatically on this Mac.
 
-**Default icon** restores just the symbol. **Reset this action** restores both the colors and the symbol for the selected action. To reset all actions at once, use **Restore Default Colors** or **Restore Default Icons** in the **Appearance** submenu.
+**Default icon** restores just the symbol. **Reset this action** restores both the colors and the symbol for the selected action. To reset all built-in actions at once, use **Restore Default Colors** or **Restore Default Icons** in the **Appearance** submenu.
 
 ## Common questions
 
@@ -172,6 +190,8 @@ See [Security and privacy](SECURITY.md) for what Blinker reads and how it
 estimates who asked.
 
 ## Update or remove
+
+If you installed a signed release, rerun a trusted copy of the fork’s [installer](#signed-releases) to verify and install the latest version. Your saved alerts stay on this Mac.
 
 From the checkout you cloned above, run `git pull --ff-only`, review the changes
 and run `./build.sh --install` again. To identify the exact source you built,

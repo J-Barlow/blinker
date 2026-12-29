@@ -100,7 +100,7 @@ enum Snapshot {
 
 /// Debug commands. They print to stdout and never send anything anywhere.
 enum CLI {
-    static let version = "0.2.0"
+    static let version = "0.2.1"
 
     static func help() {
         print("""

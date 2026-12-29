@@ -24,7 +24,8 @@ final class StatusBar: NSObject, NSWindowDelegate {
         item.button?.target = self
         item.button?.action = #selector(toggle)
         item.button?.setAccessibilityLabel("Blinker")
-        store.onHideMenu = { [weak self] in self?.close() }
+        store.onHideMenu = { [weak self] in self?.close(); self?.appearanceWindow?.close() }
+        store.editCustomAlert = { [weak self] match in self?.showEditor(match.role, match: match) }
         store.onOpenMenu = { [weak self] in
             guard let self, self.panel?.isVisible != true else { return }
             self.open()
@@ -194,6 +195,16 @@ final class StatusBar: NSObject, NSWindowDelegate {
 
     func appearanceMenu() -> NSMenu {
         let menu = NSMenu()
+        if !store.customAlerts.rules.isEmpty {
+            menu.addItem(.sectionHeader(title: "Custom alerts"))
+            for rule in store.customAlerts.rules.values.sorted(by: { $0.name < $1.name }) {
+                let item = NSMenuItem(title: rule.name + "…", action: #selector(editCustom(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = rule.match
+                item.toolTip = rule.match.app + " · " + rule.match.role.rawValue
+                menu.addItem(item)
+            }
+        }
         menu.addItem(.sectionHeader(title: "Colors and icons"))
         for role in IconRole.allCases {
             let item = NSMenuItem(title: role.rawValue + "…", action: #selector(editAppearance(_:)), keyEquivalent: "")
@@ -215,14 +226,24 @@ final class StatusBar: NSObject, NSWindowDelegate {
 
     @objc private func editAppearance(_ sender: NSMenuItem) {
         guard let key = sender.representedObject as? String, let role = IconRole(rawValue: key) else { return }
+        showEditor(role)
+    }
+
+    @objc private func editCustom(_ sender: NSMenuItem) {
+        guard let match = sender.representedObject as? AlertMatch else { return }
+        showEditor(match.role, match: match)
+    }
+
+    private func showEditor(_ role: IconRole, match: AlertMatch? = nil) {
         close()
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.store.canShowMenu else { return }
             let window = self.appearanceWindow ?? NSWindow(contentRect: .zero,
                 styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
-            window.title = "Blinker Appearance"
-            let host = NSHostingView(rootView: AppearanceEditor(role: role, colors: self.colors, store: self.store))
+            window.title = match == nil ? "Blinker Appearance" : "Custom Alert"
+            let host = NSHostingView(rootView: AppearanceEditor(role: role, colors: self.colors, store: self.store,
+                match: match, close: { [weak window] in window?.close() }))
             window.contentView = host
             window.setContentSize(host.fittingSize)
             if self.appearanceWindow == nil { window.center() }
