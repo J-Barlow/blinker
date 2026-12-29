@@ -737,7 +737,12 @@ extension Request {
     var caution: String? {
         if !knownLocation { return "Warning: Unusual program" }
         if launcher != nil { return "Warning: Temporary launcher" }
-        if host?.hasSuffix(")") == true { return "Warning: Check SSH destination and options" }
+        if let host, host.hasSuffix(")") {
+            if host.hasSuffix("(forwards your key)") { return "Warning: SSH agent forwarding" }
+            if host.hasSuffix("(via custom ssh options)") { return "Warning: Custom SSH routing" }
+            if host.hasSuffix("(non-ASCII name)") { return "Warning: Non-ASCII SSH host" }
+            return "Warning: Check SSH destination and options"
+        }
         return nil
     }
 

@@ -59,10 +59,17 @@ ad hoc on your Mac. It has no Apple notarization or upstream release signature.
 Record `git rev-parse HEAD` to identify the source. The app identifier and
 version can match Güney’s release even when the code differs.
 
-The inherited [installer](install.sh) downloads upstream source and signing
-material. Its signed-tag and downgrade checks apply to Güney’s releases.
-They give no assurance about a local build of this fork. See the
-[release history](docs/releases/v0.1.3.md) for the distinction.
+Starting with 0.2.0, the [installer](install.sh) verifies fork tags against
+a pinned SSH signing key before checkout. It checks the signed name and
+build version, skips inherited upstream tags and refuses accidental downgrades.
+Use a trusted installer copy. A source signature does not certify the locally
+built app or establish that a release is bug-free.
+
+Alert Privacy defaults to Standard. Minimal hides project, branch and host
+fields. Detailed can show them. Every level still shows application labels
+and warnings. An application can choose a misleading name. These settings
+do not redact the menu or in-memory history. Changing levels cannot recall
+information someone has already seen.
 
 ## Reporting a vulnerability
 

@@ -16,48 +16,74 @@ def run(args, *, env=None, cwd=None, data=None, ok=True):
 with tempfile.TemporaryDirectory(prefix='bk-test-', dir='/tmp') as temp:
     home = Path(temp) / 'keys'
     home.mkdir(mode=0o700)
-    env = dict(os.environ, GNUPGHOME=str(home))
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull)
     repo = Path(temp) / 'repo'
-    try:
-        run(['gpg', '--batch', '--pinentry-mode', 'loopback', '--passphrase', '', '--quick-generate-key',
-             'Blinker Installer Fixture <fixture@example.invalid>', 'ed25519', 'sign', '0'], env=env)
-        listing = run(['gpg', '--batch', '--with-colons', '--list-keys'], env=env).stdout
-        fingerprint = next(line.split(':')[9] for line in listing.splitlines() if line.startswith('fpr:'))
-        run(['git', 'init', '--quiet', str(repo)])
-        # Use an existing commit; no unsigned commits or application execution.
-        run(['git', 'fetch', '--quiet', str(ROOT), 'HEAD'], cwd=repo)
-        commit = run(['git', 'rev-parse', 'FETCH_HEAD'], cwd=repo).stdout.strip()
-        run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-             '-c', 'user.signingkey=' + fingerprint, '-c', 'gpg.format=openpgp', '-c', 'gpg.program=gpg',
-             'tag', '-s', 'v0.1.3', commit, '-m', 'Fixture'], env=env, cwd=repo)
-        original = run(['git', 'rev-parse', 'refs/tags/v0.1.3'], cwd=repo).stdout.strip()
-        payload = run(['git', 'cat-file', 'tag', original], cwd=repo).stdout
-        def verify(ref, signer=fingerprint):
-            return run(['bash', '-c', 'source "$1"; verify_release "$2" "$3" "$4" "$5"', '_',
-                        str(ROOT / 'install.sh'), str(repo), ref, str(home), signer], env=env, ok=False).returncode == 0
-        def expect(label, result):
-            assert result, label
-            print('PASS:', label)
-        expect('valid signed release accepted', verify('v0.1.3'))
-        run(['git', 'update-ref', 'refs/tags/v999.0.0', original], cwd=repo)
-        expect('renamed signed release rejected', not verify('v999.0.0'))
-        expect('wrong signer rejected', not verify('v0.1.3', '0' * 40))
-        run(['git', 'update-ref', 'refs/tags/v0.1.4', commit], cwd=repo)
-        expect('lightweight tag rejected', not verify('v0.1.4'))
-        for label, content in [
-            ('tampered signed payload', payload.replace('Fixture', 'Modified')),
-            ('unsigned annotated tag', payload.split('-----BEGIN PGP SIGNATURE-----')[0]),
-            ('nested tag', payload.replace('type commit', 'type tag')),
-        ]:
-            obj = run(['git', 'hash-object', '-t', 'tag', '-w', '--stdin'], cwd=repo, data=content).stdout.strip()
-            run(['git', 'update-ref', 'refs/tags/v0.1.3', obj], cwd=repo)
-            expect(label + ' rejected', not verify('v0.1.3'))
-        def version(a, b, allow='0'):
-            return run(['bash', '-c', 'source "$1"; check_version "$2" "$3"', '_',
-                        str(ROOT / 'install.sh'), a, b], env=dict(env, BLINKER_ALLOW_DOWNGRADE=allow), ok=False).returncode == 0
-        expect('downgrade rejected', not version('v0.1.2', 'v0.1.3'))
-        expect('numeric version order', version('v0.1.10', 'v0.1.3'))
-        expect('same version accepted', version('v0.1.3', 'v0.1.3'))
-        expect('explicit rollback accepted', version('v0.1.2', 'v0.1.3', '1'))
-    finally:
-        run(['gpgconf', '--kill', 'gpg-agent'], env=env, ok=False)
+    for name in ('release', 'other'):
+        run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(home / name)])
+    def public(name):
+        return ' '.join((home / (name + '.pub')).read_text().split()[:2])
+    run(['git', 'init', '--quiet', str(repo)])
+    # Use an existing commit; no unsigned commits or application execution.
+    run(['git', 'fetch', '--quiet', str(ROOT), 'HEAD'], cwd=repo)
+    commit = run(['git', 'rev-parse', 'FETCH_HEAD'], cwd=repo).stdout.strip()
+    run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+         '-c', 'user.signingkey=' + str(home / 'release'), '-c', 'gpg.format=ssh', '-c', 'gpg.ssh.program=/usr/bin/ssh-keygen',
+         'tag', '-s', 'v0.1.3', commit, '-m', 'Fixture'], env=env, cwd=repo)
+    original = run(['git', 'rev-parse', 'refs/tags/v0.1.3'], cwd=repo).stdout.strip()
+    payload = run(['git', 'cat-file', 'tag', original], cwd=repo).stdout
+    def verify(ref, signer=public('release')):
+        return run(['bash', '-c', 'source "$1"; verify_release "$2" "$3" "$4" "$5"', '_',
+                    str(ROOT / 'install.sh'), str(repo), ref, str(home), signer], env=env, ok=False).returncode == 0
+    def expect(label, result):
+        assert result, label
+        print('PASS:', label)
+    expect('valid signed release accepted', verify('v0.1.3'))
+    run(['git', 'update-ref', 'refs/tags/v999.0.0', original], cwd=repo)
+    expect('renamed signed release rejected', not verify('v999.0.0'))
+    expect('wrong signer rejected', not verify('v0.1.3', public('other')))
+    run(['git', 'update-ref', 'refs/tags/v0.1.4', commit], cwd=repo)
+    expect('lightweight tag rejected', not verify('v0.1.4'))
+    for label, content in [
+        ('tampered signed payload', payload.replace('Fixture', 'Modified')),
+        ('unsigned annotated tag', payload.split('-----BEGIN SSH SIGNATURE-----')[0]),
+        ('nested tag', payload.replace('type commit', 'type tag')),
+    ]:
+        obj = run(['git', 'hash-object', '-t', 'tag', '-w', '--stdin'], cwd=repo, data=content).stdout.strip()
+        run(['git', 'update-ref', 'refs/tags/v0.1.3', obj], cwd=repo)
+        expect(label + ' rejected', not verify('v0.1.3'))
+    def version(a, b, allow='0'):
+        return run(['bash', '-c', 'source "$1"; check_version "$2" "$3"', '_',
+                    str(ROOT / 'install.sh'), a, b], env=dict(env, BLINKER_ALLOW_DOWNGRADE=allow), ok=False).returncode == 0
+    expect('downgrade rejected', not version('v0.1.2', 'v0.1.3'))
+    expect('numeric version order', version('v0.1.10', 'v0.1.3'))
+    expect('same version accepted', version('v0.1.3', 'v0.1.3'))
+    expect('explicit rollback accepted', version('v0.1.2', 'v0.1.3', '1'))
+
+    # Exercise discovery, fetch and checkout against a disposable local mirror.
+    # The build script is a sentinel. A verify-only run must never execute it.
+    import re
+    script = (ROOT / 'install.sh').read_text()
+    assert 'local repo=https://github.com/J-Barlow/blinker' in script
+    script = script.replace('https://github.com/J-Barlow/blinker', str(repo))
+    script = re.sub(r'"ssh-ed25519 [A-Za-z0-9+/=]+"', '"' + public('release') + '"', script)
+    installer = Path(temp) / 'install.sh'
+    installer.write_text(script)
+    run(['git', 'update-ref', '-d', 'refs/tags/v999.0.0'], cwd=repo)
+    def check_release():
+        return run(['bash', str(installer), '--verify-only'], env=dict(env, BLINKER_REF='', BLINKER_ALLOW_DOWNGRADE='1'), ok=False)
+    expect('inherited tags ignored', 'No signed J-Barlow release' in check_release().stdout)
+    signing = ['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+               '-c', 'user.signingkey=' + str(home / 'release'), '-c', 'gpg.format=ssh',
+               '-c', 'gpg.ssh.program=/usr/bin/ssh-keygen']
+    marker = Path(temp) / 'executed'
+    build = repo / 'build.sh'
+    build.write_text(f'#!/bin/bash\ntouch "{marker}"\n# <key>CFBundleShortVersionString</key><string>0.2.0</string>\n')
+    build.chmod(0o755)
+    run(['git', 'add', 'build.sh'], cwd=repo, env=env)
+    run(signing + ['commit', '-qm', 'fixture'], cwd=repo, env=env)
+    run(signing + ['tag', '-s', 'v0.2.0', '-m', 'Release'], cwd=repo, env=env)
+    result = check_release()
+    expect('verified offline without building', result.returncode == 0 and 'Verified commit' in result.stdout and not marker.exists())
+    run(signing + ['tag', '-s', 'v0.2.1', '-m', 'Mismatch'], cwd=repo, env=env)
+    result = check_release()
+    expect('signed version mismatch rejected', result.returncode != 0 and 'does not match release' in result.stdout)

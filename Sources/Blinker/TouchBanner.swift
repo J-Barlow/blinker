@@ -161,6 +161,10 @@ final class TouchBanner {
                 view.addSubview(tag)
             }
             view.viewWithTag(6)?.isHidden = !tagged
+            if let tag = view.viewWithTag(6) as? NSTextField, let caution = message.caution {
+                tag.stringValue = "⚠ " + (caution.hasPrefix("Warning: ") ? String(caution.dropFirst(9)) : caution)
+                tag.lineBreakMode = .byTruncatingTail
+            }
             heading.stringValue = message.title
             body.stringValue = message.detail
             purpose.layer?.backgroundColor = fill.cgColor
@@ -179,16 +183,17 @@ final class TouchBanner {
                 ceil(label.cell?.cellSize(forBounds: bounds).height ?? 24) + 2
             }
             let h1 = height(heading), h2 = height(body)
-            let total = max(tagged ? 90 : 76, h1 + h2 + 26)
-            let y = floor((total - h1 - h2 - 3) / 2)
+            let contentHeight = max(76, h1 + h2 + 26)
+            let total = contentHeight + (tagged ? 22 : 0)
+            let y = floor((contentHeight - h1 - h2 - 3) / 2)
             var frame = panel.frame
             frame.origin.y = frame.maxY - total
             frame.size.height = total
             if panel.frame != frame { panel.setFrame(frame, display: false) }
             heading.frame = NSRect(x: 116, y: y + h2 + 3, width: width, height: h1)
             body.frame = NSRect(x: 116, y: y, width: width, height: h2)
-            let iconY = floor(total / 2) + (tagged ? 10 : 0)
-            view.viewWithTag(6)?.frame = NSRect(x: 22, y: iconY - 43, width: 74, height: 17)
+            let iconY = floor(contentHeight / 2)
+            view.viewWithTag(6)?.frame = NSRect(x: 14, y: total - 27, width: 386, height: 19)
             purpose.frame = NSRect(x: 14, y: iconY - 22, width: 44, height: 44)
             app.frame = NSRect(x: 66, y: iconY - 19, width: 38, height: 38)
             if preparing {

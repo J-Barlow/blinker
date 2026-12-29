@@ -138,7 +138,7 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     @Published private(set) var history: [Wait] = []
     @Published private(set) var problem: String? {
         didSet {
-            if oldValue != nil && problem == nil { clearUnavailable() }
+            if oldValue != problem { updateMonitoringNotice() }
         }
     }
     /// macOS has notifications for Blinker turned off, so nothing would appear.
@@ -146,6 +146,12 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     @Published private(set) var launchAtLogin = false
     @Published private(set) var launchAtLoginNote: String?
     @Published private(set) var stopFailed: UUID?
+    @Published var alertPrivacy = AlertPrivacy(rawValue: UserDefaults.standard.string(forKey: "alertPrivacy") ?? "") ?? .standard {
+        didSet {
+            UserDefaults.standard.set(alertPrivacy.rawValue, forKey: "alertPrivacy")
+            refreshAlerts()
+        }
+    }
     @Published var notify: Bool { didSet { UserDefaults.standard.set(notify, forKey: "notify"); refreshAlerts() } }
     @Published var sound: Bool { didSet { UserDefaults.standard.set(sound, forKey: "sound") } }
     let blink = Blink()
@@ -234,7 +240,9 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
 
     private let banner = TouchBanner()
     @Published private(set) var fidoWaiting = false
-    @Published private(set) var fidoUnavailable = false
+    @Published private(set) var fidoUnavailable = false {
+        didSet { if oldValue != fidoUnavailable { updateMonitoringNotice() } }
+    }
     @Published var popups = !UserDefaults.standard.bool(forKey: "disablePopups") {
         didSet {
             UserDefaults.standard.set(!popups, forKey: "disablePopups")
@@ -275,11 +283,16 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     }
 
     private func refreshAlerts() {
-        let card = current.map(Activity.card)
+        let card = current.map { Activity.card($0, privacy: alertPrivacy) }
         let items = [sshDetail, fidoDetail, card].compactMap { $0 }
         let hardware = sshDetail != nil || fidoWaiting || card != nil
         let combined = Activity.combined(items, muted: [])
-        let visible = banner.hiddenForPrivacy ? nil : (muted.isEmpty ? combined : Activity.combined(items, muted: muted))
+        let visible: Activity?
+        if banner.hiddenForPrivacy { visible = nil }
+        else if let sshDetail, !sshDetail.checking, alertPrivacy != .detailed {
+            // Reduce SSH before grouping. FIDO has no project or destination.
+            visible = Activity.combined([sshDetail.displayed(alertPrivacy), fidoDetail, card].compactMap { $0 }, muted: muted)
+        } else { visible = muted.isEmpty ? combined : Activity.combined(items, muted: muted) }
         if popups { banner.activity = visible }
         if activeAlert != combined { activeAlert = combined }
         if hardware != hardwareActive {
@@ -383,12 +396,10 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         observeDesktop()
         refreshAlerts()
         fido.presenceChanged = { [weak self] _ in self?.prepareBanner() }
-        fidoUnavailable = !fido.start()
         if !UserDefaults.standard.bool(forKey: "configuredLogin") {
             UserDefaults.standard.set(true, forKey: "configuredLogin")
             if [.notRegistered, .notFound].contains(SMAppService.mainApp.status) { setLaunchAtLogin(true) }
         }
-        scheduleRecovery()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.banner.reposition() }
@@ -407,6 +418,8 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         }
         center.removeAllDeliveredNotifications() // anything left from a previous run is stale
 
+        fidoUnavailable = !fido.start()
+        scheduleRecovery()
         let presence = CardPresence { [weak self] connected in self?.setCardConnected(connected) }
         self.presence = presence
         presence.start()
@@ -466,6 +479,17 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         fidoUnavailable = !fido.start()
         prepareBanner()
         scheduleRecovery()
+    }
+
+    private func updateMonitoringNotice() {
+        clearUnavailable()
+        guard let text = MonitoringNotice.message(card: problem, usb: fidoUnavailable) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Blinker monitoring interrupted"
+        content.body = text
+        let id = UUID()
+        unavailableID = id
+        deliver(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil))
     }
 
     private func clearUnavailable() {
@@ -561,13 +585,6 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         case .unavailable(let reason):
             problem = reason
             scheduleRecovery()
-            let content = UNMutableNotificationContent()
-            content.title = "Blinker stopped watching your key"
-            content.body = "Open Blinker to check smart-card monitoring."
-            clearUnavailable()
-            let id = UUID()
-            unavailableID = id
-            deliver(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil))
         }
     }
 

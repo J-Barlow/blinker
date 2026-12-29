@@ -27,8 +27,7 @@ swift build -c release -Xswiftc -warnings-as-errors
 
 The last command builds and signs `build/Blinker.app`. Use `./build.sh --open` to
 relaunch from there. It quits a running copy and shares its preferences.
-`./build.sh --install` replaces the installed app. The inherited `install.sh`
-downloads the upstream release.
+`./build.sh --install` replaces the installed app. The v0.2.0 installer checks signed fork tags.
 
 ## Where to make a change
 
@@ -73,9 +72,23 @@ examples. Review raw system logs and screenshots separately before sharing.
 
 ## Full local check
 
-Run `bash scripts/check-release.sh` with Python 3 and GnuPG installed. It uses
-disposable keys for the inherited installer tests, runs the Swift checks,
+Run `bash scripts/check-release.sh` with Python 3 and OpenSSH installed. It uses
+disposable keys for the offline installer tests, runs the Swift checks,
 builds the app and verifies its signature. It doesn’t install or publish the
 app. Record the source commit and hardware checks separately. The
 [upstream 0.1.3 notes](docs/releases/v0.1.3.md) explain which release checks
 belong to the original project.
+
+## Release and performance checks
+
+The installer pins the dedicated Blinker SSH release key. Verify the key
+against your intended release identity before publishing. Update both version
+strings and increment the bundle build number for a new release. Sign an
+annotated tag matching the app version, for example `git -c gpg.format=ssh -c user.signingkey=/path/to/release-key tag -s v0.2.0 -m "Blinker v0.2.0"`.
+Publishing is a separate step. Verify the published tag with a reviewed
+installer using `bash install.sh --verify-only` before sharing it.
+
+Use `BLINKER_BENCH=1 swift test -c release --filter alertLatency` for synthetic
+alert preparation timings. The test reports the median and 95th percentile
+of 41 batch averages, each with 500 events. Check panel layout and physical
+key timing separately.

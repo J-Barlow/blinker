@@ -1,6 +1,6 @@
 #!/bin/bash
 # One-line install: builds the latest Blinker release from source and puts it in Applications.
-# See README.md for the reviewed, commit-pinned installer URL.
+# Use --verify-only to check the source without building or installing.
 #
 # What this does: checks for Apple's developer tools, clones the latest release tag into a
 # temporary folder, builds it, and copies Blinker.app to /Applications (or ~/Applications when
@@ -12,8 +12,8 @@ set -euo pipefail
 
 # This code belongs to the reviewed installer, never to the unverified checkout.
 verify_release() {
-    local checkout="$1" ref="$2" keyring="$3" fingerprint="$4" payload signature
-    [[ "$fingerprint" =~ ^[A-F0-9]{40}$ ]] || return 1
+    local checkout="$1" ref="$2" keyring="$3" signer="$4" payload
+    [[ "$signer" =~ ^ssh-ed25519[[:space:]][A-Za-z0-9+/]+={0,2}$ ]] || return 1
     [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
     [[ "$(git -C "$checkout" cat-file -t "refs/tags/$ref")" == tag ]] || {
         echo "Release must be an annotated, signed tag."; return 1;
@@ -24,11 +24,14 @@ verify_release() {
        "$(printf '%s\n' "$payload" | sed -n '2p')" == "type commit" ]] || {
         echo "Signed release name does not match the requested version."; return 1;
     }
-    signature=$(GNUPGHOME="$keyring" git -C "$checkout" -c gpg.format=openpgp -c gpg.program=gpg verify-tag --raw "refs/tags/$ref" 2>&1) || {
+    # Restrict verification to SSH signatures and the single pinned Git signing key.
+    [[ "$payload" == *$'\n-----BEGIN SSH SIGNATURE-----'* ]] || return 1
+    printf 'blinker namespaces="git" %s\n' "$signer" > "$keyring/allowed" || return 1
+    git -C "$checkout" -c gpg.format=ssh -c gpg.openpgp.program=/usr/bin/false -c gpg.x509.program=/usr/bin/false \
+        -c gpg.ssh.program=/usr/bin/ssh-keygen \
+        -c gpg.ssh.allowedSignersFile="$keyring/allowed" -c gpg.minTrustLevel=fully \
+        verify-tag "refs/tags/$ref" || {
         echo "Release signature verification failed. Nothing was built or installed."; return 1;
-    }
-    printf '%s\n' "$signature" | grep -Eq "^\[GNUPG:\] VALIDSIG $fingerprint " || {
-        echo "Release was not signed by the pinned maintainer key."; return 1;
     }
 }
 
@@ -48,7 +51,10 @@ check_version() {
 # Everything lives in main(), which only runs on the last line, so a download that is cut off
 # halfway runs nothing at all.
 main() {
-    local repo=https://github.com/guneysol/blinker
+    [[ $# == 0 || ( $# == 1 && "$1" == --verify-only ) ]] || {
+        echo "Usage: bash install.sh [--verify-only]"; exit 2;
+    }
+    local repo=https://github.com/J-Barlow/blinker
 
     # Blinker runs as you. Under sudo it would install a root-owned app and could start it as root.
     if [[ $EUID -eq 0 ]]; then
@@ -63,23 +69,19 @@ main() {
         exit 1
     fi
 
-    command -v gpg >/dev/null 2>&1 || {
-        echo "Release verification requires GnuPG. Install it with: brew install gnupg"
-        exit 1
-    }
     local ref="${BLINKER_REF:-}"
     if [[ -z "$ref" ]]; then
         # Releases only (vX.Y.Z): a pre-release tag like v1.0-rc1 is never picked as "latest".
         ref=$(git ls-remote --tags --refs "$repo" 'v*' | sed 's#.*refs/tags/##' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
-        [[ -n "$ref" ]] || { echo "Couldn't find a Blinker release on GitHub."; exit 1; }
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -Ev '^v0\.[01]\.' | sort -V | tail -1 || true)
+        [[ -n "$ref" ]] || { echo "No signed J-Barlow release found. Build this fork with ./build.sh --install."; exit 1; }
     fi
     [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
         echo "Only signed release tags (vX.Y.Z) may be installed. Build development branches manually."
         exit 1
     }
     # Never silently go below this installer's security baseline or an installed version.
-    check_version "$ref" v0.1.3 || exit 1
+    check_version "$ref" v0.2.0 || exit 1
     local installed app
     for app in /Applications/Blinker.app "$HOME/Applications/Blinker.app"; do
         [[ "$(defaults read "$app/Contents/Info" CFBundleIdentifier 2>/dev/null || true)" == io.github.guneysol.blinker ]] || continue
@@ -87,7 +89,7 @@ main() {
         [[ "$installed" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Cannot verify installed version."; exit 1; }
         check_version "$ref" "v$installed" || exit 1
     done
-    echo "Installing Blinker ${ref}..."
+    echo "Checking Blinker ${ref}..."
 
     dir=$(mktemp -d)
     trap 'rm -rf "$dir"' EXIT
@@ -95,20 +97,19 @@ main() {
     # too, but prints a scary-looking "is not a commit" warning for signed tags.
     git -C "$dir" init --quiet
     git -C "$dir" fetch --quiet --depth 1 "$repo" "refs/tags/$ref:refs/tags/$ref"
-    # A fresh keyring prevents local trust configuration from changing acceptance.
     local keyring="$dir/verify-keyring"
     mkdir -m 700 "$keyring"
-    # Public-key verification does not need an agent or access to private keys.
-    echo no-autostart > "$keyring/gpg.conf"
-    curl -fsSL https://github.com/guneysol.gpg -o "$dir/maintainer.asc"
-    GNUPGHOME="$keyring" gpg --batch --quiet --import "$dir/maintainer.asc"
-    verify_release "$dir" "$ref" "$keyring" "9D81BD4F85757F958E1C2611897F6CFCDBEFF338" || exit 1
-    git -C "$dir" -c advice.detachedHead=false checkout --quiet "$ref"
+    verify_release "$dir" "$ref" "$keyring" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAavEH2geqdpRPr2yv2Jp4zs8PgYTk4/12OGSTEwCS0F" || exit 1
+    git -C "$dir" checkout --quiet --detach "refs/tags/$ref^{commit}"
+    grep -Fq "<key>CFBundleShortVersionString</key><string>${ref#v}</string>" "$dir/build.sh" || {
+        echo "Build version does not match release."; exit 1;
+    }
     # The exact code being built. Each release's notes list its commit, so you can compare.
-    echo "Building commit $(git -C "$dir" rev-parse HEAD)"
+    echo "Verified commit $(git -C "$dir" rev-parse HEAD)"
+    if [[ "${1:-}" == --verify-only ]]; then return 0; fi
     "$dir/build.sh" --install
     echo
-    echo "Like it? A star helps others find it: https://github.com/guneysol/blinker"
+    echo "Like it? A star helps others find it: https://github.com/J-Barlow/blinker"
 }
 
 if [[ -z "${BASH_SOURCE[0]:-}" || "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

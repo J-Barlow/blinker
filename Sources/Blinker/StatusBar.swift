@@ -150,6 +150,16 @@ final class StatusBar: NSObject, NSWindowDelegate {
         let filters = NSMenuItem(title: "Alert Types", action: nil, keyEquivalent: "")
         filters.submenu = types
         menu.addItem(filters)
+        let privacy = NSMenuItem(title: "Alert Privacy", action: nil, keyEquivalent: "")
+        let levels = NSMenu()
+        for level in AlertPrivacy.allCases {
+            let item = NSMenuItem(title: level.rawValue, action: #selector(selectPrivacy(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = store.alertPrivacy == level ? .on : .off
+            levels.addItem(item)
+        }
+        privacy.submenu = levels
+        menu.addItem(privacy)
         let appearance = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
         appearance.submenu = appearanceMenu()
         menu.addItem(appearance)
@@ -232,6 +242,10 @@ final class StatusBar: NSObject, NSWindowDelegate {
         appearanceWindow?.close()
         colors.resetIcons()
         store.updateColors()
+    }
+
+    @objc private func selectPrivacy(_ sender: NSMenuItem) {
+        if let level = AlertPrivacy(rawValue: sender.title) { store.alertPrivacy = level }
     }
 
     @objc private func toggleKind(_ sender: NSMenuItem) {

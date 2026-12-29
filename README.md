@@ -41,8 +41,7 @@ passkey or an SSH security key. That led to three changes.
 
 The screenshots above use sample data. A violet pencil means signing, a blue up
 arrow means pushing and a teal terminal means SSH. A gray question mark means
-Blinker couldn't identify that part of the request. A small amber **Warning**
-tag flags something worth checking. It never blocks an operation or takes focus.
+Blinker couldn't identify that part of the request. An amber message explains what to check. It never blocks an operation or takes focus.
 Open the menu for the reason.
 
 > **Only touch your key for something you started.** Check the original app or
@@ -66,9 +65,9 @@ system log. FIDO2 monitoring uses a separate USB interface.
 
 **Already using Güney’s Blinker?** Both builds use the same app identifier and
 preferences. Installing this fork replaces the existing app. Save a copy first
-if you want to switch back. The included `install.sh` installs Güney’s release.
+if you want to switch back. The fork installer only accepts signed J-Barlow releases from v0.2.0 onward.
 
-To build this fork from source, review the checkout before running the last command.
+To build from source, review the checkout before running the last command.
 
 ```bash
 git clone https://github.com/J-Barlow/blinker.git
@@ -81,6 +80,15 @@ have copies in both Applications folders, choose which to keep first. A fresh
 install goes to `/Applications` or `~/Applications`. To try the build without replacing the
 installed copy, use `./build.sh --open` instead. This still quits the running
 copy and shares its settings.
+
+### Signed releases
+
+From a trusted copy of this fork’s v0.2.0 or newer installer, run
+`bash install.sh --verify-only` to check the latest stable release without
+building. Use `bash install.sh` to verify, build and install. The installer
+requires Git with SSH signing support and macOS OpenSSH. It checks the tag
+name, signer, version and downgrade rules. It stops if no fork release exists.
+Old copies of this script from before v0.2.0 install Güney’s build.
 
 ## Try it
 
@@ -98,6 +106,23 @@ turn off **Show on Lock Screen** for Blinker in System Settings → Notification
 If Blinker can’t confirm that setting is off or delivery fails, activity
 alerts use a desktop popup. Monitoring failures remain visible on the menu bar
 key and in its menu. Locking the Mac also closes the menu and hides previews.
+
+## Choose how much to show
+
+Use **⋯ → Alert Privacy**. The setting applies to popups and macOS notifications,
+including a request already on screen. It leaves the menu and Recent unchanged.
+
+| Setting | What appears when available |
+| --- | --- |
+| Minimal | Application and action |
+| Standard (default) | Application, action and repository or project folder |
+| Detailed | Full action with requested destination or signing folder and branch |
+
+When several smart-card clients are connected, the alert names up to two possible
+sources, their actions and any extra connection count. Always check the full list
+in the menu. Amber warnings explain unusual programs, temporary launchers and SSH
+options. Monitoring notices distinguish USB failures from smart-card log access or
+stream failures. Raw system errors stay out of notifications.
 
 ## Customize your popups
 
@@ -150,7 +175,7 @@ estimates who asked.
 
 From the checkout you cloned above, run `git pull --ff-only`, review the changes
 and run `./build.sh --install` again. To identify the exact source you built,
-use `git rev-parse HEAD`. Both projects can display the same version number.
+use `git rev-parse HEAD`. Earlier fork builds shared the original version number.
 
 To remove Blinker, turn off **Launch at Login**, choose **Quit Blinker** and
 move Blinker.app from Applications to the Trash. To switch back, restore your
