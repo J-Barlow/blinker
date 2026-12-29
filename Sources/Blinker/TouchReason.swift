@@ -10,15 +10,17 @@ enum TouchReason {
         }
         let path = Processes.executable(pid)
         guard !path.isEmpty else { return Activity(kind: .fido, title: "YubiKey tap requested", detail: "Source unknown.") }
-        let name = Sanitize.clean(Requests.appName(path) ?? path.basename, limit: 42)
+        let name = Requests.appName(path).map { Sanitize.clean(Sanitize.redactTokens($0), limit: 42) }
         let table = Processes.table()
         let chain = table[pid].map { Requests.ancestry(of: $0, procs: table) } ?? []
-        let agent = Requests.agent(chain)
-        let app = SourceArtwork.applicationPath(path)
-        let source = app == nil && Requests.agent(Array(chain.prefix(1))) != nil ? agent ?? name : name
+        let attribution = Requests.attribution(chain)
+        let directAgent = Requests.agent(Array(chain.prefix(1)))
+        guard let source = name ?? (directAgent == nil ? nil : attribution.label) else {
+            return .unknown(.fido, "An unidentified process has the key open.")
+        }
         return Activity(kind: .fido, title: "YubiKey tap requested",
-                        detail: "\(source) has the key open", agent: agent,
-                        artwork: app ?? SourceArtwork.origin(Array(chain.prefix(1))))
+                        detail: "\(source) has the key open", agent: attribution.agent,
+                        artwork: SourceArtwork.origin(chain) ?? SourceArtwork.applicationPath(path))
     }
 
     static func ssh(_ helpers: Set<pid_t>) -> Activity {

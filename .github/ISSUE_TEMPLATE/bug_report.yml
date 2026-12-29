@@ -5,15 +5,19 @@ body:
   - type: textarea
     attributes:
       label: What happened?
-      description: What you ran, what you expected Blinker to show, and what it showed instead.
+      description: |
+        Describe the operation and expected result using made-up names. Leave out commands,
+        real screenshots, account details, hosts, repositories, paths and credentials.
+        For a security concern, follow SECURITY.md instead of posting publicly.
     validations:
       required: true
   - type: textarea
     attributes:
-      label: Output of `--watch`
+      label: Optional smart-card diagnostic summary
       description: |
-        Run `/Applications/Blinker.app/Contents/MacOS/Blinker --watch`, reproduce, and paste the output.
-        It includes commands, paths and branch names, so trim anything private.
+        Run Blinker with `--watch` and press Control-C after reproducing the problem.
+        Share only the event type and counts, for example “Waiting, 2 clients, 1 caution”.
+        Other builds may print private details. Omit terminal prompts, raw logs and crash reports.
       render: text
   - type: input
     attributes:

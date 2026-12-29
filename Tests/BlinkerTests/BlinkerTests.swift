@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import UserNotifications
 import Testing
 @testable import Blinker
 
@@ -89,10 +90,9 @@ private func proc(_ exe: String, _ argv: [String], name: String? = nil, started:
     }
 
     @Test func agentNameFromArgvOnlyForRuntimes() {
-        var ssh = proc("/usr/bin/ssh", ["ssh", "claude"])
-        ssh.cwd = ""
+        let ssh = proc("/usr/bin/ssh", ["ssh", "claude"])
         #expect(Requests.origin([ssh]) == nil)
-        #expect(Requests.origin([proc("/opt/homebrew/bin/node", ["node", "/x/claude"])]) == "Claude Code")
+        #expect(Requests.origin([proc("/opt/homebrew/bin/node", ["node", "/opt/homebrew/bin/claude"])]) == "Claude Code")
     }
 
     @Test func invisibleAndBidiCharactersAreRemoved() {
@@ -139,7 +139,7 @@ private func proc(_ exe: String, _ argv: [String], name: String? = nil, started:
 @Suite struct Titles {
     @Test func titleKeepsTheServer() {
         #expect(Request.demo.title == "Push to guneysol/blinker on github.com")
-        #expect(Request.demo.headline == "Claude Code wants to push to guneysol/blinker on github.com")
+        #expect(Request.demo.headline == "Claude Code may want to push to guneysol/blinker on github.com")
     }
 }
 
@@ -160,7 +160,7 @@ private func proc(_ exe: String, _ argv: [String], name: String? = nil, started:
         #expect(wait.likely == nil)
         #expect(wait.headline == "One of 2 programs is asking")
         // The same request twice is said once.
-        #expect(Store.notificationText(wait).body == "Claude Code: Push to guneysol/blinker on github.com (2 requests)")
+        #expect(wait.askers == ["Claude Code: Push to guneysol/blinker on github.com"])
     }
 
     @Test func differentAskersAreAllNamed() {
@@ -168,7 +168,7 @@ private func proc(_ exe: String, _ argv: [String], name: String? = nil, started:
         let fetch = Request(pid: 2, started: now, exe: "/usr/bin/ssh", knownLocation: true, who: "Codex",
                             action: "fetch from acme/api on github.com", command: "ssh", place: nil, host: "github.com")
         let wait = Wait(began: now, requests: [Request.demo.with(started: now), fetch], looked: true)
-        #expect(Store.notificationText(wait).body == "Claude Code: Push to guneysol/blinker on github.com\nor Codex: Fetch from acme/api on github.com")
+        #expect(wait.askers == ["Claude Code: Push to guneysol/blinker on github.com", "Codex: Fetch from acme/api on github.com"])
         #expect(wait.summary == "Push to guneysol/blinker or Fetch from acme/api")
     }
 
@@ -188,18 +188,18 @@ private func proc(_ exe: String, _ argv: [String], name: String? = nil, started:
         let odd = Request(pid: 1, started: now, exe: "/tmp/ssh", knownLocation: false, who: "Ghostty",
                           action: "push to a/b on github.com", command: "ssh", place: nil, host: "github.com")
         let text = Store.notificationText(Wait(began: now, requests: [odd], looked: true))
-        #expect(text.body.hasPrefix("Unusual program: /tmp/ssh"))
-        #expect(Store.notificationText(Wait(began: now, requests: [Request.demo], looked: true)).title == "YubiKey needs a touch")
+        #expect(text.title == "Check YubiKey activity" && !text.body.contains("/tmp"))
+        #expect(Store.notificationText(Wait(began: now, requests: [Request.demo], looked: true)).title == Request.demo.title)
         for args in [["ssh", "github.com", "-A"], ["ssh", "github.com", "-o", "HostName=example.com"]] {
             let host = SSH.parse(args)!.displayHost
             let request = Request(pid: 1, started: now, exe: "/usr/bin/ssh", knownLocation: true,
                                   who: nil, action: "connect", command: "ssh", place: nil, host: host)
             let notice = Store.notificationText(Wait(began: now, requests: [request], looked: true))
-            #expect(notice.title == "YubiKey activity")
-            #expect(notice.body.hasPrefix("Requested host:"))
+            #expect(notice.title == "Check YubiKey activity")
+            #expect(notice.body.hasPrefix("Warning:"))
         }
         #expect(Store.notificationText(Wait(began: now, requests: [Request.demo.with(started: now)], looked: true)).body
-                == "Claude Code: Push to guneysol/blinker on github.com")
+                == "Possible source: Claude Code")
     }
 
     @Test func timeExtensionLinesAreRevalidated() {
@@ -282,7 +282,7 @@ extension Request {
         let old = Request(pid: 1, started: Date().addingTimeInterval(-600), exe: "/tmp/client",
                           knownLocation: false, who: nil, action: "use your key", command: "client", place: nil)
         let wait = Wait(began: Date(), requests: [old], looked: true)
-        #expect(Store.notificationText(wait).body.hasPrefix("Unusual program:"))
+        #expect(Activity.card(wait).popup.caution == "Warning: Unusual program")
     }
 }
 
@@ -302,7 +302,7 @@ extension Request {
         let refreshed2 = wait.refreshRequests([changed])
         #expect(refreshed2)
         #expect(wait.likely?.id == second.id)
-        #expect(Store.notificationText(wait).body.contains("changed"))
+        #expect(wait.likely?.title.contains("changed") == true && Store.notificationText(wait).body.contains("changed"))
         let refreshed3 = wait.refreshRequests([changed])
         #expect(!refreshed3)
         let refreshed4 = wait.refreshRequests([])
@@ -325,7 +325,7 @@ extension Request {
         #expect(Store.notificationText(wait).title == "Cancellation requested")
         _ = wait.refreshRequests([])
         #expect(Store.notificationText(wait).title == "Cancellation requested")
-        #expect(Store.notificationText(wait).body.contains("still processing"))
+        #expect(Store.notificationText(wait).body.contains("Don’t touch"))
     }
 }
 
@@ -366,4 +366,127 @@ extension Request {
         #expect(Place.gitCheckout(containing: checkout.path)?.1 == nil)
         #expect(!Place.canRead(NSHomeDirectory() + "/code/../Documents/private"))
     }
+}
+
+@Suite struct ForkSafety {
+    @Test func agentLabelsRequireInstallationPaths() {
+        let home = NSHomeDirectory()
+        for path in ["/tmp/codex", home + "/Downloads/claude", "/usr/local/bin/../tmp/codex"] {
+            let chain = [proc(path, [])]
+            #expect(Requests.agent(chain) == nil)
+            #expect(SourceArtwork.origin(chain) == nil)
+        }
+        let script = "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"
+        #expect(Requests.agent([proc("/tmp/node", ["node", script])]) == nil)
+        #expect(Requests.agent([proc("/usr/bin/node", ["node", "/tmp" + script])]) == nil)
+        #expect(Requests.agent([proc(home + "/.codex/packages/standalone/releases/1/bin/codex", [])]) == "Codex")
+        #expect(Requests.agent([proc(home + "/.local/share/claude/versions/2.1.1", [])]) == "Claude Code")
+    }
+
+    @Test func cautionAndNotificationPrivacy() {
+        var request = Request(pid: 8, started: .now, exe: "/usr/bin/ssh-keygen", knownLocation: true,
+                              who: "Codex", action: "sign a commit", command: "private",
+                              place: "/tmp/secret (private-branch)", gitSigning: true, artwork: .codex)
+        let card = Activity.request(request, action: request.title, via: .card)
+        #expect(card.detail.hasPrefix("Possible source: Codex"))
+        #expect(card.notice.body.contains("secret (private-branch)"))
+        request.launcher = "/tmp/private"
+        let alert = Activity.request(request, action: request.title, via: .ssh)
+        #expect(alert.popup.caution == "Warning: Temporary launcher" && !alert.popup.detail.contains("Warning:"))
+        #expect(alert.artwork == .codex)
+        #expect(alert.notice.title == "Check YubiKey activity")
+        #expect(alert.notice.body.hasPrefix("Warning: Temporary launcher") && !alert.notice.body.contains("/tmp/"))
+    }
+
+    @Test func interruptionDisablesStopAndPreservesCancellation() {
+        let r = Request.demo
+        var wait = Wait(began: .now, requests: [r], looked: true, stopped: [r.id])
+        let history = wait.historySnapshot(at: .now)
+        #expect(history.id != wait.id)
+        wait.interrupt()
+        #expect(wait.likely == nil && wait.requests.isEmpty)
+        #expect(Activity.card(wait).cancelled)
+        #expect(Activity.card(Wait(began: .now, stopped: wait.stopped)).cancelled)
+        #expect(history.requests == [r])
+    }
+
+    @Test func channelNumbersAreDeviceLocal() throws {
+        let touch = try #require([UInt8](arrayLiteral: 0,0,0,1,0xbb,0,1,2).withUnsafeBufferPointer { FIDOEvent($0) })
+        let end = try #require([UInt8](arrayLiteral: 0,0,0,1,0x90,0,1,0).withUnsafeBufferPointer { FIDOEvent($0) })
+        var pending = HIDWaits()
+        pending.receive(touch, device: 10)
+        pending.receive(touch, device: 11)
+        #expect(!pending.belongs(to: 10))
+        pending.receive(end, device: 10)
+        #expect(pending.belongs(to: 11))
+        pending.detach(10)
+        #expect(!pending.isEmpty)
+        pending.detach(11)
+        #expect(pending.isEmpty && !pending.belongs(to: 10))
+    }
+}
+
+@Test func agentAndLauncherContext() {
+    let t3 = proc("/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)", [])
+    let codex = proc("/opt/homebrew/bin/codex", [])
+    let chain = [proc("/usr/bin/git", []), proc("/bin/zsh", []), codex, t3, t3]
+    let source = Requests.attribution(chain)
+    #expect(source.label == "Codex via T3 Code")
+    #expect(source.agent == "Codex")
+    #expect(SourceArtwork.origin(chain) == .application("/Applications/T3 Code (Beta).app"))
+    #expect(Requests.origin([codex, proc("/tmp/T3 Code", [])]) == "Codex")
+    #expect(Requests.origin([t3, codex]) == "Codex")
+    #expect(Requests.origin([proc("/tmp/codex", []), t3]) == "T3 Code (Beta)")
+    let r = Request(pid: 42, started: .now, exe: "/usr/bin/ssh", knownLocation: true,
+                    who: source.label, action: "push to demo on example.org", command: "hidden argument",
+                    place: nil, host: "example.org", agentName: source.agent)
+    let activity = Activity.request(r, action: r.title, via: .ssh)
+    #expect(activity.agent == "Codex")
+    #expect(activity.notice.title == "Push to demo on example.org")
+    #expect(activity.notice.body == "Started by Codex via T3 Code")
+}
+
+@Test func desktopDeliveryRequiresExplicitProtection() {
+    #expect(DesktopPrivacy.permitsNotification(.disabled, hidden: false))
+    #expect(!DesktopPrivacy.permitsNotification(.enabled, hidden: false))
+    #expect(!DesktopPrivacy.permitsNotification(.notSupported, hidden: false))
+    #expect(!DesktopPrivacy.permitsNotification(.disabled, hidden: true))
+}
+
+@Test func diagnosticsContainCountsOnly() {
+    let request = Request(pid: 91234, started: .now, exe: "/tmp/example", knownLocation: false,
+                          who: "Codex", action: "push to private-repo", command: "sensitive",
+                          place: "private-folder (private-branch)", host: "private.example")
+    #expect(CLI.diagnostic([request, Request.demo]) == "Connected clients: 2, cautions: 1")
+}
+
+@Test func outerAppWinsOverNestedTools() {
+    let outer = proc("/Applications/TerminalHost.app/Contents/MacOS/TerminalHost", [])
+    let inner = proc("/Applications/Editor.app/Contents/MacOS/Editor", [])
+    let cli = proc("/opt/homebrew/bin/claude", [])
+    #expect(SourceArtwork.origin([cli, inner, outer]) == .application("/Applications/TerminalHost.app"))
+    #expect(SourceArtwork.origin([cli]) == .claude)
+}
+
+@Test func desktopEventsCannotUndoEachOther() {
+    var desktop = DesktopPrivacy()
+    func hidden(_ reason: DesktopPrivacy.Reason, _ active: Bool, unlocked: Bool = true) -> Bool {
+        desktop.update(reason, active: active, sessionUnlocked: unlocked)
+    }
+    #expect(hidden(.locked, true))
+    #expect(hidden(.asleep, true))
+    #expect(hidden(.asleep, false))
+    #expect(hidden(.inactive, true))
+    #expect(hidden(.locked, false))
+    #expect(hidden(.inactive, false, unlocked: false))
+    #expect(!hidden(.inactive, false))
+}
+
+@Test func overlapShowsCautionBeforeLongTitles() throws {
+    let request = Request(pid: 5, started: .now, exe: "/tmp/example", knownLocation: false,
+                          who: "Example", action: String(repeating: "long ", count: 70), command: "", place: nil)
+    let ssh = Activity.request(request, action: request.title, via: .ssh)
+    let result = try #require(Activity.combined([.unknown(.fido, "Unknown"), ssh], muted: []))
+    #expect(result.notice.body.hasPrefix("Warning: Unusual program"))
+    #expect(result.popup.caution != nil)
 }

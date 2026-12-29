@@ -24,6 +24,7 @@ final class StatusBar: NSObject, NSWindowDelegate {
         item.button?.target = self
         item.button?.action = #selector(toggle)
         item.button?.setAccessibilityLabel("Blinker")
+        store.onHideMenu = { [weak self] in self?.close() }
         store.onOpenMenu = { [weak self] in
             guard let self, self.panel?.isVisible != true else { return }
             self.open()
@@ -52,7 +53,7 @@ final class StatusBar: NSObject, NSWindowDelegate {
     }
 
     private func open() {
-        guard let button = item.button, let buttonWindow = button.window else { return }
+        guard store.canShowMenu, let button = item.button, let buttonWindow = button.window else { return }
         let panel = self.panel ?? makePanel()
         self.panel = panel
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -78,6 +79,7 @@ final class StatusBar: NSObject, NSWindowDelegate {
 
     private func makePanel() -> NSPanel {
         let panel = MenuPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.canBecomeVisibleWithoutLogin = false
         panel.isFloatingPanel = true
         panel.level = .popUpMenu
         panel.backgroundColor = .clear
@@ -162,7 +164,7 @@ final class StatusBar: NSObject, NSWindowDelegate {
         // X has no link that opens a DM by username, so this opens the profile with its Message button.
         add("Send Feedback on X…", #selector(openLink), link: "https://x.com/guneysol")
         add("Star on GitHub", #selector(openLink), link: "https://github.com/guneysol/blinker")
-        add("Report a Bug…", #selector(openLink), link: "https://github.com/guneysol/blinker/issues/new/choose")
+        add("Report an Upstream Bug…", #selector(openLink), link: "https://github.com/guneysol/blinker/issues/new/choose")
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit Blinker", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)

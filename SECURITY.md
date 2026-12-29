@@ -1,80 +1,77 @@
-# Security
+# Security and privacy
 
-Blinker sits next to your hardware key, so security reports are taken seriously.
+**Only touch your key for an operation you started.** Check the prompt in the
+original app. Blinker can help you notice a wait, but it cannot authenticate
+the requester, verify a server or approve anything on your behalf.
 
-## Reporting a problem
+## What the fork observes
 
-Please **don't open a public issue** for a vulnerability. Report it privately through
-[GitHub's security advisories](https://github.com/guneysol/blinker/security/advisories/new)
-instead. You'll get a reply within a few days, and a fix will be released as soon as possible.
-You'll be credited unless you'd rather not be.
+[Güney’s original Blinker](https://github.com/guneysol/blinker) pairs smart-card
+driver activity with local agent connections. This fork adds two USB signals
+because a passkey or SSH security key can bypass that smart-card path.
 
-## What you can rely on
+| Signal | Evidence | Limits |
+| --- | --- | --- |
+| Smart card | Repeated time extensions from Apple’s smart-card driver under `/System` | A slow operation can also cause extensions. Clients connected to the agent are candidates. |
+| FIDO2 | A compatible USB YubiKey requests user presence on its FIDO interface | A process holding the device open may have nothing to do with the request. The signal carries no website or operation name. |
+| OpenSSH | An SSH security-key helper opens the device | The helper can close without a touch. Its parent process supplies context for the label. |
 
-- **Driver-origin detection.** Blinker filters log lines to Apple’s smart-card driver under
-  SIP-protected `/System`. Time extensions are a heuristic for a touch wait; they do not
-  authenticate the pending operation, requester, or particular key.
-- **No telemetry or network client in the app.** The installer downloads source and a public
-  signing key. App menu links open in the browser when clicked.
-- **No privileges.** It runs as you, never asks for sudo, requests no accessibility, screen
-  recording or disk access, and can only signal your own processes.
-- **Stop requests termination of the selected process.** Stop works only while the key is still waiting. It
-  checks that the process has the same pid and start time, is yours, and is still connected to
-  your key's agent before sending SIGTERM. It never signals the agent itself. A successful signal does not prove cancellation: a client can ignore SIGTERM. The UI shows “Stop requested” until the client disconnects.
+A single operation can trigger multiple signals. Neither an alert ending nor
+a Recent entry proves a successful touch. Blinker doesn't monitor typing on
+the OTP keyboard interface or detect legacy U2F polling.
 
-## What you can't rely on
+## How much to trust a label
 
-**Who asked, and why, is a best guess.** Blinker reads it from the process connected to your
-key's agent: its name, arguments, parent processes, folder and git branch. A program running as
-your user controls all of those, and can make a request look like something you'd approve.
-Blinker makes this harder, but can't make it impossible:
+Blinker checks executable locations for known tools and looks for unusual
+launch paths, conflicting names and SSH options that change routing or forward
+an agent. It removes invisible and bidirectional characters from displayed
+process text. These checks have limits.
 
-- It identifies tools by executable path, not by the name a process gives itself, and lists every
-  program connected to your key's agent, whatever it calls itself.
-- It flags executables in unusual locations, names that don't match the file, and any program in
-  the chain that started the request from a temporary or download folder.
-- It labels the command-line SSH destination as "Requested host" in the menu. This is ordinary
-  information, not a verification of the actual server: SSH configuration may override it.
-  It parses options before and after the destination and warns when it detects custom routing,
-  agent forwarding, or a non-ASCII host name.
-- If a new program asks during a wait (your next touch may go to it), the notification is replaced
-  and plays its sound again.
-- It uses git's label ("sign a commit") only for the exact signing command git runs, so a hook
-  inside `git commit` can't borrow it, and won't let an SSH command chained after
-  `git-upload-pack` pass for a fetch. It flags SSH options that change the real destination or
-  forward your key.
-- It names a single program only when exactly one is connected; with several,
-  it lists them all as candidates. Warnings come first in the notification, so a long name can't push them out of view.
-- It strips invisible and bidirectional characters, so text can't be made to read differently.
+- A local program can choose misleading arguments, names and working directories. Blinker checks common installation paths before matching AI tool names or script paths. Those locations may be writable by your account. The matching artwork is a visual hint.
+- An SSH host is the requested destination. Configuration can redirect the connection.
+- When several clients share an agent, Blinker cannot know which one will receive the next touch. Check each candidate before proceeding.
 
-If something already runs as you, it can do far worse than fool Blinker. Still, **don't touch
-your key for an action you didn't start**, whatever the notification says.
+## What Stop does
 
-## Out of scope
+Stop is available for smart-card clients. Before sending SIGTERM, Blinker
+checks that the request is current, the selected process belongs to you, its
+start time still matches and it remains connected to an agent socket. It
+targets the client. A process can ignore SIGTERM, and the hardware may still
+be waiting even after the client disconnects.
 
-- Malware running as your user or as root. Blinker isn't a security boundary.
-- FIDO2 requests, which Blinker doesn't detect yet.
+**If you requested cancellation, keep your hand off the key until it stops blinking.**
+If the log stream drops, Blinker clears the client list and keeps the
+cancellation warning until monitoring resumes and observes a quiet interval,
+or the key disconnects. Cancel browser and SSH security-key prompts in the app that opened them.
 
-## Releases
+## Local data and permissions
 
-- Release tags are signed with the maintainer's hardware key; check one with `git tag -v <tag>`
-  (the installer checks the signature against a pinned signing fingerprint before building).
-  The installer itself is a bootstrap trust dependency: review and pin its full commit SHA
-  through a trusted channel. A compromised mutable installer can bypass its own checks.
-- The installer builds the newest `vX.Y.Z` tag from source and never downloads a prebuilt binary.
-- Only the latest release is supported. To update, run the install command again.
+- Blinker runs as your user. Smart-card detection runs `/usr/bin/log stream` with your permissions. USB monitoring uses shared access to the FIDO interface.
+- To describe requests, the app reads local process arguments, executable paths, parent processes, working directories and socket metadata. It reads working directories only for the client or its Git parent. macOS may return environment data alongside command arguments. Blinker clears the temporary buffer after parsing arguments. It doesn’t need private-key contents.
+- Branch lookup reads small Git metadata files. It skips protected folders, symlinks and non-local filesystems. If the checks fail, the branch is omitted.
+- The app stores preferences locally and keeps up to 20 recent entries in memory. Clear them with **⋯ → Clear History** or quit. Popups, the menu and local macOS notifications can show the agent, launcher, project, branch or host. Blinker closes the menu and hides popups on lock, clears pending and delivered alerts, and checks that lock-screen delivery is disabled before posting a native notification. Otherwise, activity alerts use a desktop panel. A display wake alone cannot clear a lock signal. Stop actions use a random notification identifier. The process ID and start time stay in Blinker’s memory. macOS controls notification retention. Remember this when sharing a display.
+- The app has no network client or telemetry. App icons come from local files. Menu links open in your browser. The app writes fixed event descriptions, counts, flags and numeric status codes to its log. The built-in diagnostic commands omit client identifiers. Screenshots and raw system log exports can include extra information supplied by macOS or other apps.
 
-## Filesystem and release checks
+## Build provenance
 
-Git metadata access checks the path before filesystem operations, opens each component relative
-to a directory descriptor, rejects symlinks, and checks the opened filesystem is local. Unsafe
-or unavailable paths simply have no branch label. OS permissions still apply; a privileged
-attacker changing mounts or the filesystem is outside this threat model.
+Use the [fork build instructions](README.md#install). The app is signed
+ad hoc on your Mac. It has no Apple notarization or upstream release signature.
+Record `git rev-parse HEAD` to identify the source. The app identifier and
+version can match Güney’s release even when the code differs.
 
-The installer rejects unsigned/lightweight tags, mismatched signed tag names, non-commit tag
-targets and signatures from any other key. It refuses versions below its security baseline or
-an installed Blinker version. `BLINKER_ALLOW_DOWNGRADE=1` deliberately permits a rollback;
-signature and tag-name checks still apply. A pinned installer does not prove that instructions
-copied from a look-alike repository are authentic, nor independently prove release freshness.
+The inherited [installer](install.sh) downloads upstream source and signing
+material. Its signed-tag and downgrade checks apply to Güney’s releases.
+They give no assurance about a local build of this fork. See the
+[release history](docs/releases/v0.1.3.md) for the distinction.
 
-Validation runs locally with `bash scripts/check-release.sh`; no paid CI is configured.
+## Reporting a vulnerability
+
+Keep sensitive details out of public issues, pull requests and screenshots.
+For a problem specific to this fork, check [J-Barlow’s profile](https://github.com/J-Barlow)
+for a private contact option. If none is listed, ask for a private channel
+without disclosing the vulnerability. This fork has no dedicated private
+reporting channel configured.
+
+For a problem that also affects the original app, follow
+[Güney’s security policy](https://github.com/guneysol/blinker/blob/main/SECURITY.md).
+The in-app feedback links go to the original project.

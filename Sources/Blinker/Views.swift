@@ -37,14 +37,15 @@ struct MenuView: View {
             }
             if let wait = store.current {
                 // Says plainly what this section is, in the same words as the notification.
-                Text("Smart card is waiting")
+                Text(wait.interrupted ? "Smart-card signal lost" : "Smart card is waiting")
                     .font(.system(size: 13, weight: .semibold))
                     .padding(.horizontal, Metrics.inset)
                     .padding(.vertical, 3)
                     .accessibilityAddTraits(.isHeader)
                 Waiting(wait: wait)
                 separator
-            } else if let problem = store.problem {
+            }
+            if let problem = store.problem {
                 Row(symbol: "exclamationmark.triangle", title: "Smart-card monitoring unavailable", detail: problem, wraps: true,
                     action: ("Try Again", { store.retry() }))
                 separator
@@ -122,7 +123,10 @@ private struct Waiting: View {
                 Text("The key is still processing the request.")
                     .font(.system(size: 11)).padding(.horizontal, Metrics.inset)
             }
-            if let likely = wait.likely {
+            if wait.interrupted {
+                Text("Monitoring interrupted. Don’t touch the key.").foregroundStyle(.orange)
+                    .padding(.horizontal, Metrics.inset)
+            } else if let likely = wait.likely {
                 asker(likely, highlighted: true)
             } else if !wait.looked {
                 Row(symbol: "key.horizontal.fill", active: true, title: "Checking who asked…", detail: "")
@@ -135,7 +139,7 @@ private struct Waiting: View {
             } else {
                 // Several asked at once. The touch goes to whichever one your key's agent is
                 // serving, which can't be seen from outside, so list them all as candidates.
-                Text("One of these is asking")
+                Text("Possible sources")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, Metrics.inset)
@@ -154,7 +158,7 @@ private struct Waiting: View {
             Circle_(symbol: highlighted ? "key.horizontal.fill" : request.symbol, active: highlighted)
             VStack(alignment: .leading, spacing: 2) {
                 Text(request.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
-                Text(highlighted ? "\(request.who ?? "An unrecognized program") is asking" : request.who ?? "An unrecognized program")
+                Text(highlighted ? "\(request.who ?? "An unrecognized program") may be asking" : request.who ?? "An unrecognized program")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 if let place = request.place {
                     Text(place).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)

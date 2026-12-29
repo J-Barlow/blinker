@@ -9,7 +9,6 @@ struct Proc {
     let name: String
     var argv: [String] = []
     var exe = ""
-    var cwd = ""
 }
 
 /// Read-only views of the process table, limited to the current user's processes.
@@ -44,13 +43,13 @@ enum Processes {
         return result
     }
 
-    /// Fills in argv, executable path and working directory.
-    static func detailed(_ proc: Proc) -> Proc {
+    /// Resolve executable identity before deciding whether arguments are needed.
+    static func detailed(_ proc: Proc, needsArguments: (String) -> Bool = { _ in true }) -> Proc {
         var p = proc
+        p.exe = executable(proc.pid)
+        guard needsArguments(p.exe) else { return p }
         p.argv = arguments(proc.pid)
         if p.argv.isEmpty { p.argv = [proc.name] }
-        p.exe = executable(proc.pid)
-        p.cwd = workingDirectory(proc.pid)
         return p
     }
 
@@ -68,6 +67,12 @@ enum Processes {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = argMax
         var buffer = [UInt8](repeating: 0, count: size)
+        // The kernel may include environment bytes beyond argv.
+        defer {
+            buffer.withUnsafeMutableBytes { bytes in
+                if let base = bytes.baseAddress { memset_s(base, bytes.count, 0, min(size, bytes.count)) }
+            }
+        }
         guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > 4 else { return [] }
         let argc = buffer.withUnsafeBytes { $0.load(as: Int32.self) }
         var i = 4

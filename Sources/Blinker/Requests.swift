@@ -27,8 +27,9 @@ struct Request: Identifiable, Equatable {
     var launcher: String? = nil
     var gitSigning = false
     var artwork: SourceArtwork?
+    var agentName: String?
 
-    var headline: String { "\(who ?? "A program") wants to \(action)" }
+    var headline: String { "\(who ?? "A program") may want to \(action)" }
 
     /// "Fetch from guneysol/portside on github.com". The server always stays in: a repo name is
     /// easy to fake, and where the connection goes is what matters.
@@ -97,17 +98,18 @@ enum Requests {
         if let parent = gitParent(of: chain), let sub = Git.subcommand(parent.argv), tool.isHelper(for: sub[0]) {
             git = (parent, sub)
         }
-        let shown = git?.proc ?? requester
+        let directory = Processes.workingDirectory(git?.proc.pid ?? requester.pid)
         // A real agent or terminal never runs from a temporary or download folder. Anything in
         // the chain that does (a fake "claude" in /tmp starting a real ssh) gets flagged.
         let launcher = chain.dropFirst().first { Tool.isTemporaryLocation($0.exe) }
 
+        let source = attribution(chain)
         return Request(
             pid: requester.pid,
             started: requester.started,
             exe: Sanitize.clean(requester.exe, limit: 200, keepEnd: true),
             knownLocation: Tool.isKnownLocation(requester.exe) && tool.nameMatchesExecutable,
-            who: origin(chain),
+            who: source.label,
             // Over SSH, ssh's own remote command says exactly what happens on the server
             // ("git-receive-pack 'org/repo'"), so it beats git's subcommand.
             action: (tool.kind == .ssh ? tool.action.map { Git.transfer($0, command: git?.sub.first) } : nil)
@@ -115,22 +117,27 @@ enum Requests {
                 ?? tool.action
                 ?? "use your key (\(Sanitize.clean(requester.exe.basename, limit: 40)))",
             command: "Command arguments hidden for privacy",
-            place: Place.describe(cwd: shown.cwd.isEmpty ? requester.cwd : shown.cwd),
+            place: Place.describe(cwd: directory.isEmpty && git != nil ? Processes.workingDirectory(requester.pid) : directory),
             host: tool.kind == .ssh ? SSH.parse(requester.argv)?.displayHost : nil,
             launcher: launcher.map { Sanitize.clean($0.exe, limit: 120, keepEnd: true) },
             gitSigning: git != nil && (tool.kind == .sshKeygen || tool.kind == .gpg),
-            artwork: SourceArtwork.origin(chain)
+            artwork: SourceArtwork.origin(chain),
+            agentName: source.agent
         )
     }
 
-    /// The process and its parents, up to launchd, with argv, executable and cwd filled in.
+    /// The process and its parents, up to launchd, with arguments only where needed.
     static func ancestry(of proc: Proc, procs: [pid_t: Proc]) -> [Proc] {
         var chain: [Proc] = [Processes.detailed(proc)]
         var seen: Set<pid_t> = [proc.pid]
         var next = proc.ppid
-        while next > 1, chain.count < 32, !seen.contains(next), let parent = procs[next] {
+        while next > 1, chain.count < 32, !seen.contains(next), let parent = procs[next], parent.started <= chain[chain.count - 1].started {
             seen.insert(next)
-            chain.append(Processes.detailed(parent))
+            let near = chain.count <= 2
+            chain.append(Processes.detailed(parent) { path in
+                let name = path.basename.lowercased()
+                return (near && ["git", "sh", "bash", "zsh", "dash"].contains(name)) || runtimes.contains(name)
+            })
             next = parent.ppid
         }
         return chain
@@ -159,9 +166,20 @@ enum Requests {
     /// Agents written in a scripting language run as `node /path/to/claude …`.
     private static let runtimes: Set<String> = ["node", "bun", "deno", "python", "python3"]
 
+    // Installation locations are hints, never proof of identity. Do not resolve
+    // arbitrary paths from argv or perform filesystem work on the alert path.
+    private static let cliRoots = ["/opt/homebrew/", "/usr/local/", "/usr/bin/", "/opt/local/bin/",
+        "/nix/store/", NSHomeDirectory() + "/.local/bin/", NSHomeDirectory() + "/.nvm/versions/node/",
+        NSHomeDirectory() + "/.local/share/claude/versions/", NSHomeDirectory() + "/.codex/packages/standalone/",
+        "/Applications/Codex.app/Contents/Resources/", "/Applications/ChatGPT.app/Contents/Resources/"]
+    private static func installedCLI(_ path: String) -> Bool {
+        cliRoots.contains(where: path.hasPrefix) && !path.split(separator: "/").contains("..")
+    }
+
     /// The nearest AI agent above the request, else the app it runs in (Ghostty, Cursor…).
     static func agent(_ chain: [Proc]) -> String? {
         for p in chain {
+            guard installedCLI(p.exe) else { continue }
             let exe = p.exe.basename.lowercased()
             if p.exe.contains(".app/Contents/MacOS/"), appName(p.exe) != nil { continue }
             if let name = agentNames[exe] { return name }
@@ -171,25 +189,36 @@ enum Requests {
             if ["codex-aarch64-apple-darwin", "codex-x86_64-apple-darwin"].contains(exe) { return "Codex" }
             if runtimes.contains(exe), p.argv.count > 1 {
                 let script = p.argv[1]
+                guard installedCLI(script) else { continue }
                 if script.hasSuffix("/@anthropic-ai/claude-code/cli.js") { return "Claude Code" }
                 if script.hasSuffix("/@openai/codex/bin/codex.js") { return "Codex" }
                 if script.hasSuffix("/@google/gemini-cli/dist/index.js") { return "Gemini CLI" }
-            }
-            if runtimes.contains(exe), p.argv.count > 1, let name = agentNames[p.argv[1].basename.lowercased()] {
-                return name
+                if let name = agentNames[script.basename.lowercased()] { return name }
             }
         }
         return nil
     }
 
-    static func origin(_ chain: [Proc]) -> String? {
-        if let agent = agent(chain) { return agent }
-        for p in chain {
-            if p.exe == onePasswordSigner { continue }
-            if let app = appName(p.exe) { return Sanitize.clean(app, limit: 40) }
+    private static let t3Executables: Set<String> = [
+        "/Applications/T3 Code.app/Contents/MacOS/T3 Code",
+        "/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)"
+    ]
+
+    static func attribution(_ chain: [Proc]) -> (label: String?, agent: String?) {
+        // Walk outward from the requester. Only a launcher above the agent counts.
+        if let host = chain.firstIndex(where: { t3Executables.contains($0.exe) }) {
+            if let name = agent(Array(chain[..<host])) {
+                return (name + " via T3 Code", name)
+            }
         }
-        return nil
+        if let name = agent(chain) { return (name, name) }
+        for p in chain where p.exe != onePasswordSigner {
+            if let app = appName(p.exe) { return (Sanitize.clean(app, limit: 40), nil) }
+        }
+        return (nil, nil)
     }
+
+    static func origin(_ chain: [Proc]) -> String? { attribution(chain).label }
 
     /// "/Applications/Ghostty.app/Contents/MacOS/ghostty" → "Ghostty". Only apps installed in the
     /// system Applications folders count, so a bundle named "Ghostty.app" elsewhere doesn't.
@@ -705,7 +734,14 @@ enum Sanitize {
 // MARK: - Presentation
 
 extension Request {
-    /// Reasons to look twice, shown before anything else in the menu and the notification.
+    var caution: String? {
+        if !knownLocation { return "Warning: Unusual program" }
+        if launcher != nil { return "Warning: Temporary launcher" }
+        if host?.hasSuffix(")") == true { return "Warning: Check SSH destination and options" }
+        return nil
+    }
+
+    /// Full warning details stay in the menu. The popup uses the path-free caution.
     var warnings: [String] {
         var out: [String] = []
         if !knownLocation { out.append("Unusual program: \(exe)") }

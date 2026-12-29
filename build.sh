@@ -54,49 +54,58 @@ PLIST
 codesign --force --options runtime --sign - "$APP" 2>/dev/null
 echo "Built $APP"
 
-relaunch() {
-    # Stop the running Blinker, like portside: no AppleScript, so no "wants to control" prompt.
-    # Only your own processes, and only the app itself (its exact path with no arguments), so
-    # an editor or a `Blinker --watch` session is never touched. Blinker exits cleanly on TERM.
-    local pid exe
-    for pid in $(pgrep -U "$(id -u)" -x Blinker); do
-        exe=$(ps -o args= -p "$pid")
-        case "$exe" in
-            "/Applications/Blinker.app/Contents/MacOS/Blinker" | \
-            "$HOME/Applications/Blinker.app/Contents/MacOS/Blinker" | \
-            "$PWD/build/Blinker.app/Contents/MacOS/Blinker")
-                # Only if that app really is Blinker, not another app installed under the same name.
-                [[ "$(defaults read "${exe%/Contents/MacOS/Blinker}/Contents/Info" CFBundleIdentifier 2>/dev/null)" \
-                    == io.github.guneysol.blinker ]] || continue
-                kill "$pid" 2>/dev/null || true
-                # Give it up to 10 s to quit cleanly; a stuck one is force-quit so this can't hang.
-                local waited=0
-                while kill -0 "$pid" 2>/dev/null && (( waited < 100 )); do sleep 0.1; waited=$((waited + 1)); done
-                kill -9 "$pid" 2>/dev/null || true ;;
-        esac
+# Ask only the existing application instances to quit. NSRunningApplication
+# keeps process identity across PID reuse. Leave a stuck app for the user.
+stop_blinker() {
+    swift scripts/stop-blinker.swift "$PWD/$APP" /Applications/Blinker.app "$HOME/Applications/Blinker.app"
+}
+
+install_blinker() {
+    local dest existing
+    target=""
+    if [[ -w /Applications ]]; then dest=/Applications; else dest="$HOME/Applications"; fi
+    # Update the existing copy in place. Never remove a second installation.
+    for existing in /Applications/Blinker.app "$HOME/Applications/Blinker.app"; do
+        [[ -e "$existing" || -L "$existing" ]] || continue
+        if [[ -L "$existing" || "$(defaults read "$existing/Contents/Info" CFBundleIdentifier 2>/dev/null || true)" != io.github.guneysol.blinker ]]; then
+            echo "Cannot verify $existing. Move it before installing." >&2
+            return 1
+        fi
+        if [[ -n "${target:-}" ]]; then
+            echo "Two Blinker copies found. Keep only the one you want to update." >&2
+            return 1
+        fi
+        target="$existing"
+        dest="${existing%/*}"
     done
-    open "$1"
+    target="$dest/Blinker.app"
+    mkdir -p "$dest"
+    stage=$(mktemp -d "$dest/.blinker.XXXXXXXX")
+    # On failure, restore the previous app. Leave the backup if recovery fails.
+    trap 'if [[ -d "$stage/previous.app" ]]; then
+              if [[ ! -e "$target" ]]; then mv "$stage/previous.app" "$target" || true; fi
+          fi
+          if [[ -d "$stage/previous.app" ]]; then
+              echo "Previous copy saved at $stage/previous.app" >&2
+          else
+              rm -rf "$stage"
+          fi
+          rm -rf "$icon_dir"' EXIT
+    ditto "$APP" "$stage/Blinker.app"
+    codesign --verify --deep --strict "$stage/Blinker.app"
+    stop_blinker
+    if [[ -e "$target" ]]; then mv "$target" "$stage/previous.app"; fi
+    mv "$stage/Blinker.app" "$target"
+    if ! open "$target"; then
+        mv "$target" "$stage/Blinker.app"
+        exit 1
+    fi
+    trap 'rm -rf "$icon_dir"' EXIT
+    rm -rf "$stage"
+    echo "Installed $target. It's running in your menu bar now."
 }
 
 case "${1:-}" in
-    --open) relaunch "$APP" ;;
-    --install)
-        if [[ -w /Applications ]]; then dest=/Applications; else dest=~/Applications; fi
-        # Only ever replace or remove our own Blinker.app, never another app with the same name.
-        for dir in /Applications ~/Applications; do
-            old="$dir/Blinker.app"
-            [[ -e "$old" ]] || continue
-            id=$(defaults read "$old/Contents/Info" CFBundleIdentifier 2>/dev/null || true)
-            if [[ "$id" != io.github.guneysol.blinker ]]; then
-                [[ "$dir" == "$dest" ]] || continue
-                echo "$old belongs to another app ($id). Move it, then run this again."
-                exit 1
-            fi
-            rm -rf "$old"
-        done
-        mkdir -p "$dest"
-        cp -R "$APP" "$dest/"
-        relaunch "$dest/Blinker.app"
-        echo "Installed $dest/Blinker.app. It's running in your menu bar now."
-        ;;
+    --open) stop_blinker; open "$APP" ;;
+    --install) install_blinker ;;
 esac

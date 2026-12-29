@@ -6,8 +6,8 @@
 
 **Know why your YubiKey is blinking.**
 
-When your key waits for a touch, Blinker tells you who asked and what for, before the
-request times out.
+See the likely action and app without switching windows. This is
+[J-Barlow’s fork](https://github.com/J-Barlow/blinker) of [Güney’s Blinker](https://github.com/guneysol/blinker).
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue)
 ![Swift](https://img.shields.io/badge/Swift-SwiftUI-orange)
@@ -24,19 +24,51 @@ request times out.
 
 </div>
 
-## Instant popups for macOS
+## Why this fork exists
 
-This fork of [Guney’s Blinker](https://github.com/guneysol/blinker) shows a popup at the top center of each display. It lets clicks pass through and leaves keyboard focus where it is.
+Güney built Blinker to answer a question a blinking key can’t answer on its own.
+Which program is waiting for a touch? His original Mac app watches smart-card
+activity and finds programs connected to the key’s agent. This fork keeps that
+menu bar view, the warnings and the ability to stop a waiting client.
 
-- **What’s happening?** The square shows the action. A violet pencil means signing, a blue up arrow means pushing, and a teal terminal means SSH.
-- **Which app?** The circle shows the app’s local icon when available. A gray question mark marks an unknown app or action.
-- **Why?** The text can include the repository, branch or destination. The examples above use sample requests.
+I wanted to tell a commit from a push at a glance, especially when an AI tool
+starts Git in the background. I also wanted the same heads-up when using a
+passkey or an SSH security key. That led to three changes.
 
-Blinker watches compatible USB YubiKeys for FIDO2 requests, SSH helper activity and smart-card waits. An SSH helper can open the key before a touch is needed. Browser requests may identify the browser without identifying a website. Standalone 1Password approvals are outside this monitor.
+- **More ways to notice a request.** Blinker also watches compatible USB YubiKeys for FIDO2 activity and OpenSSH helper connections.
+- **A popup that stays out of the way.** It appears at the top of each display without taking keyboard focus. Clicks pass through to the window underneath.
+- **A visual language you can change.** The square shows the action and the circle shows the app. You can change the action’s colors and symbol without changing the app icon.
+
+The screenshots above use sample data. A violet pencil means signing, a blue up
+arrow means pushing and a teal terminal means SSH. A gray question mark means
+Blinker couldn't identify that part of the request. A small amber **Warning**
+tag flags something worth checking. It never blocks an operation or takes focus.
+Open the menu for the reason.
+
+> **Only touch your key for something you started.** Check the original app or
+> browser prompt. A familiar icon or repository name can be misleading.
+
+## What Blinker can tell you
+
+| Signal | What you might see | What remains uncertain |
+| --- | --- | --- |
+| OpenPGP or PIV smart card | A Git action, folder and branch, or several possible requesters | A slow operation can look like a wait. Several clients can share an agent. |
+| FIDO2 over USB | A tap request and the app holding the key open | The key doesn’t identify the site, browser tab or whether you’re signing in or registering. |
+| OpenSSH security key | An SSH destination, tunnel or Git transfer | The helper can open the key before a touch is needed, or close it without one. SSH settings can change the destination. |
+
+One operation can produce more than one signal. A disappearing alert doesn’t tell you whether the operation succeeded.
 
 ## Install
 
-On macOS 14 or later with Xcode 16 or newer or its Command Line Tools, review the source and run:
+You’ll need macOS 14 or later and Xcode 16 or newer or the corresponding
+Command Line Tools. Smart-card monitoring also needs permission to read the
+system log. FIDO2 monitoring uses a separate USB interface.
+
+**Already using Güney’s Blinker?** Both builds use the same app identifier and
+preferences. Installing this fork replaces the existing app. Save a copy first
+if you want to switch back. The included `install.sh` installs Güney’s release.
+
+To build this fork from source, review the checkout before running the last command.
 
 ```bash
 git clone https://github.com/J-Barlow/blinker.git
@@ -44,22 +76,28 @@ cd blinker
 ./build.sh --install
 ```
 
-This builds an ad-hoc signed app locally and replaces an existing Blinker installation. It shares the original app’s settings. The included upstream installer downloads Guney’s release, so use the build command above for this fork. To preview without installing, run `./build.sh --open`.
+The script verifies the new build before replacing your copy in place. If you
+have copies in both Applications folders, choose which to keep first. A fresh
+install goes to `/Applications` or `~/Applications`. To try the build without replacing the
+installed copy, use `./build.sh --open` instead. This still quits the running
+copy and shares its settings.
 
-Launch at Login is enabled on first setup and can be turned off in the menu. Touch Chime defaults off. Notifications are optional. Recent activity stays in memory.
+## Try it
 
-**Check it works:** start an SSH login using your key:
+1. Click the menu bar **key**, then **⋯ → Test Popup**. This checks the display without using a key.
+2. Start a familiar operation that normally makes your key blink. Check the original prompt before touching the key.
+3. Open the key menu to see details. **Recent** keeps up to 20 entries in memory. Select a row to expand it or choose **AI only** to filter by recognized tools.
 
-```bash
-ssh -T -o ControlPath=none git@github.com
-```
+Under **⋯**, use **Alert Types** to quiet individual categories. Muted activity
+can still appear in Recent and light up the menu bar key. For macOS notifications,
+turn **Instant Popups** off and **Notifications** on. Notifications include the same local context as popups. The circle uses the outermost recognized app icon. For example, “Codex via T3 Code” uses T3 Code’s icon. **Touch Chime** starts off.
+Blinker tries to enable **Launch at Login** on first setup. You can turn it off here.
 
-When the key blinks, Blinker should notify you. Only touch for the operation you just started.
-An existing connection or cached touch can complete without blinking; Blinker cannot report a
-wait that never happens. See the [FAQ](#faq) if nothing appears.
-
-> Blinker reports a likely requester. It does not authenticate the requester, verify the SSH
-> server, or authorize an operation. Only touch your key for something you started.
+Blinker hides alerts when your session locks. For native notifications,
+turn off **Show on Lock Screen** for Blinker in System Settings → Notifications.
+If Blinker can’t confirm that setting is off or delivery fails, activity
+alerts use a desktop popup. Monitoring failures remain visible on the menu bar
+key and in its menu. Locking the Mac also closes the menu and hides previews.
 
 ## Customize your popups
 
@@ -76,142 +114,55 @@ Click the **key** in the macOS menu bar, open **⋯ → Appearance**, then choos
 
 **Default icon** restores just the symbol. **Reset this action** restores both the colors and the symbol for the selected action. To reset all actions at once, use **Restore Default Colors** or **Restore Default Icons** in the **Appearance** submenu.
 
-## Why
+## Common questions
 
-Your key signs commits and authenticates `git fetch` and `git push`, but it has no screen. It
-blinks, and the request times out after about 15 seconds if you don't notice. Then whatever
-asked fails or hangs. With AI agents running git in the background, you often don't know a
-request is waiting, and when you do notice, you don't know what you'd be approving.
+### Why did I get a popup with no app name?
 
-The key can't tell your Mac why it's waiting. Blinker notices the wait from macOS itself and
-matches it to the program that asked.
+Blinker can see a tap request before it knows who has the key open. It fills in
+details as they become available. If several apps have the key open, check the
+prompt in the app you were using.
 
-## What it does
+### Can I cancel a request?
 
-- You get a notification within about half a second of the key starting to blink, and the menu
-  bar key blinks green. Both go away when you touch the key.
-- It says who asked and what for, like "Claude Code: Fetch from org/repo on github.com" or
-  "Ghostty: Sign a commit", with the folder and branch. It recognizes Claude Code, Codex,
-  Gemini CLI, Cursor, Aider, opencode and more, plus the terminal or editor you started it from.
-- It warns instead of guessing when something looks off: several programs asking at once (it
-  names them all), a program running from `/tmp` or Downloads, or SSH options that send the
-  connection elsewhere or forward your key.
-- The notification and the menu have a **Stop** button that cancels the waiting request, for a
-  stuck `git fetch` or something you didn't start.
-- The menu keeps the last 20 requests until you quit. Idle, Blinker uses no CPU.
+For smart-card waits, open the key menu and choose **Stop** beside the client.
+Some notifications also offer Stop. This asks that program to quit. It can
+ignore the request, and the key can keep blinking after the program exits.
+**Don’t touch while the cancellation warning is visible.** For FIDO2 or SSH
+helper alerts, cancel in the original app.
 
-<details>
-<summary><b>How it works</b></summary>
+### The test popup works. Why didn’t my key trigger one?
 
-1. **Detecting the wait.** While a smart-card key waits for a touch, it keeps asking the USB
-   reader for more time, and Apple's smart-card driver logs each request. Blinker streams only
-   those log lines, and only from Apple's own driver in the system-protected `/System` folder,
-   so another program can't fake one. Touching the key stops them.
-2. **Finding who asked.** Your key only waits on behalf of a program connected to the agent that
-   holds it, and that program is blocked until you touch. Blinker lists the programs connected
-   to the agent right then, and describes each one from its executable, its arguments, the
-   programs that started it, and its folder and git branch.
-</details>
+Check **Alert Types** and whether the operation actually needed a fresh touch.
+A cached touch or an existing SSH connection can skip the wait. Smart-card
+monitoring uses the macOS system log, which may require an administrator or
+developer account. Legacy U2F polling, OTP typing and standalone 1Password
+approvals are outside the detectors.
 
-## Security and privacy
+### What stays on my Mac?
 
-The wait indication comes from time-extension events emitted by Apple’s smart-card driver.
-It is a detection heuristic, not a cryptographic statement about the pending operation.
-Who asked and why is read from the programs connected to your key's agent, and any program
-running as you can fake those details. See [SECURITY.md](SECURITY.md) for the full picture and
-to report a vulnerability.
+Blinker saves preferences locally. **⋯ → Clear History** clears Recent, and
+quitting also clears it. The app has no telemetry or network client. Popups can
+show project names or destinations on every display, including a shared screen.
+See [Security and privacy](SECURITY.md) for what Blinker reads and how it
+estimates who asked.
 
-- The app has **no telemetry or network client**. Menu links open in your browser only when clicked.
-- It runs as you, never asks for sudo, and can only stop your own processes.
-- It saves two settings (notifications and sound). History stays in memory until you quit.
-- Notifications name the program and repo, never the command, and are removed once you touch the
-  key. Raw command arguments are hidden in the menu and history to avoid exposing credentials.
-- To infer the requester, it reads process arguments, executable paths, folders and agent socket
-  metadata for your user. It does not intentionally parse environment variables or read private-key files.
-  Git context reads are limited to small `.git` and `HEAD` files; protected folders, non-local
-  mounts and symlink paths are skipped. If a path cannot be checked safely, its branch is omitted.
-- It's built from source on your Mac and isn't notarized by Apple.
+## Update or remove
 
-## FAQ
+From the checkout you cloned above, run `git pull --ff-only`, review the changes
+and run `./build.sh --install` again. To identify the exact source you built,
+use `git rev-parse HEAD`. Both projects can display the same version number.
 
-<details>
-<summary><b>I installed it, but nothing happens when I use my key.</b></summary>
+To remove Blinker, turn off **Launch at Login**, choose **Quit Blinker** and
+move Blinker.app from Applications to the Trash. To switch back, restore your
+saved copy or follow [Güney’s installation guide](https://github.com/guneysol/blinker#install).
 
-Most likely your key doesn't require a touch for that operation, so it never waits. Check with
-`ykman openpgp info` (or `ykman piv info`) and look for "Touch policy". Legacy U2F polling and OTP are outside the FIDO2 detector. If the menu says "Not watching your key", your account isn't an admin (see
-below).
-</details>
+## Project history and contributions
 
-<details>
-<summary><b>Can't I just make my key ask less?</b></summary>
+[Güney (@guneysol)](https://github.com/guneysol) created Blinker. This fork
+started from [his original code](https://github.com/guneysol/blinker/tree/1607ec90cb305018c5894246ebd758f14c7a55a6).
+[J-Barlow](https://github.com/J-Barlow) added [USB detection, instant popups and appearance controls](https://github.com/J-Barlow/blinker/commit/0dfc717628442d4f7ebde24a544f920faab19a5f).
 
-For stronger protection, keep touch required for every operation (`on`). With the optional
-`cached` touch policy, one touch covers 15 seconds
-of requests, including requests from other programs with access to your agent. Those requests
-may not wait for a touch, so Blinker cannot alert you to them. This trades security for
-convenience. If you deliberately accept that tradeoff, for SSH:
+See [Contributing](CONTRIBUTING.md) for the fork’s design choices and tests.
+The app’s GitHub and feedback links still point to Güney’s project.
 
-```bash
-ykman openpgp keys set-touch aut cached
-```
-
-Use `sig` instead of `aut` for signing. Check your current policies with `ykman openpgp info`.
-</details>
-
-<details>
-<summary><b>It listed two programs, "one of these is asking".</b></summary>
-
-Two programs asked your key's agent at the same moment, for example two fetches. Your touch goes
-to whichever one the agent serves first, which can't be seen from outside, so Blinker names both
-instead of guessing. Click the notification to open the menu, where each has a Stop button. Every connected client remains a candidate, regardless of its age.
-</details>
-
-<details>
-<summary><b>Why does it need an admin account?</b></summary>
-
-The wait is only visible in the system log, and macOS only lets admin accounts (or members of the
-`_developer` group) stream it. Blinker doesn't need sudo: it runs `/usr/bin/log stream` as you.
-Without admin rights it shows "Not watching your key" and says why.
-</details>
-
-<details>
-<summary><b>Why is there no downloadable app or Homebrew cask?</b></summary>
-
-We currently distribute source, not a Developer ID–signed and notarized download.
-The source-build path remains inspectable, but needs developer tools and GnuPG.
-Do not disable Gatekeeper or remove quarantine attributes to install Blinker.
-</details>
-
-Stop sends a termination request. “Stop requested” means cancellation is pending; a process may ignore it. The client disappears when it disconnects, but the hardware may keep blinking until its operation times out. Blinker keeps a “Cancellation requested — don’t touch” warning until that wait ends. Do not touch the key based on a pending cancellation.
-
-## Update and uninstall
-
-To update, run `git pull --ff-only` and `./build.sh --install` in the checkout.
-
-To uninstall, open the `⋯` menu, turn off **Launch at Login** and choose **Quit Blinker**, then:
-
-```bash
-rm -rf /Applications/Blinker.app ~/Applications/Blinker.app
-defaults delete io.github.guneysol.blinker 2>/dev/null
-```
-
-macOS keeps Blinker's entry in System Settings › Notifications for a while; you can remove it
-there, or it goes away on its own.
-
-## Contributing
-
-Feedback and ideas are welcome: DM [@guneysol](https://x.com/guneysol) on X, or use **Send
-Feedback on X** in the app's `⋯` menu. Bug reports, agent names and PRs are welcome too.
-[`CONTRIBUTING.md`](CONTRIBUTING.md) covers the development loop and the debug commands.
-
-## License
-
-[MIT](LICENSE)
-
----
-
-<div align="center">
-
-Made by [@guneysol](https://x.com/guneysol). Follow for updates.
-
-</div>
+[MIT license](LICENSE) · Copyright © 2026 guneysol

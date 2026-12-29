@@ -1,7 +1,7 @@
 import AppKit
 
 // Artwork is selected from local applications, never from a remote command,
-// a repository name, or a hostname. Keep the CLI identity distinct from its host.
+// a repository name, or a hostname. Prefer the outermost identifiable application over an embedded CLI.
 enum SourceArtwork: Hashable {
     case application(String)
     case codex
@@ -14,15 +14,15 @@ enum SourceArtwork: Hashable {
     }
 
     static func origin(_ chain: [Proc]) -> Self? {
+        for p in chain.reversed() where p.exe != Requests.onePasswordSigner {
+            if let source = applicationPath(p.exe) { return source }
+        }
         if let agent = Requests.agent(chain) {
             switch agent {
             case "Codex": return .codex
             case "Claude Code": return .claude
             default: return nil
             }
-        }
-        for p in chain where p.exe != Requests.onePasswordSigner {
-            if let source = applicationPath(p.exe) { return source }
         }
         return nil
     }

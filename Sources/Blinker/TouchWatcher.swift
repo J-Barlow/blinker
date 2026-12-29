@@ -9,7 +9,7 @@ import Foundation
 /// image path is under SIP-protected /System, so no other process can fake it.
 /// All mutable state lives on `queue`, which is why it's safe to send across threads.
 final class TouchWatcher: @unchecked Sendable {
-    enum Event: Sendable { case started, ended, unavailable(String) }
+    enum Event: Sendable { case started, ended, interrupted, unavailable(String) }
 
     static let driver = "/System/Library/CryptoTokenKit/usbsmartcardreaderd.slotd/Contents/MacOS/usbsmartcardreaderd"
     static let message = "Time extension received"
@@ -31,6 +31,7 @@ final class TouchWatcher: @unchecked Sendable {
     private var errors = Data()
     private var pulses: [Date] = []
     private var waiting = false
+    private var interrupted = false
     private var quietTimer: DispatchWorkItem?
     private var restarts: [Date] = []
     /// True from start() until we give up; covers the backoff gap between restarts too.
@@ -71,7 +72,7 @@ final class TouchWatcher: @unchecked Sendable {
             guard Processes.executable(p.pid) == "/usr/bin/log",
                   Array(Processes.arguments(p.pid).dropFirst()) == arguments else { continue }
             kill(p.pid, SIGTERM)
-            log.info("ended a leftover log stream, pid \(p.pid, privacy: .public)")
+            log.info("ended a leftover log stream")
         }
     }
 
@@ -119,7 +120,8 @@ final class TouchWatcher: @unchecked Sendable {
         do {
             try p.run()
             process = p
-            log.info("log stream started, pid \(p.processIdentifier, privacy: .public)")
+            if interrupted { scheduleQuietCheck() }
+            log.info("log stream started")
         } catch {
             out.fileHandleForReading.readabilityHandler = nil
             err.fileHandleForReading.readabilityHandler = nil
@@ -133,7 +135,15 @@ final class TouchWatcher: @unchecked Sendable {
     private func relaunch(after status: Int32, reason: String) {
         process = nil
         guard !quitting else { return }
-        if !pulses.isEmpty { finish() }
+        // Silence during a log outage says nothing about the key. Only a
+        // running stream can establish a fresh quiet interval.
+        quietTimer?.cancel()
+        pulses.removeAll()
+        if waiting {
+            waiting = false
+            interrupted = true
+            emit(.interrupted)
+        }
         let now = Date()
         restarts = restarts.filter { now.timeIntervalSince($0) < 60 } + [now]
         // macOS lets only admin accounts stream the log; there's no point retrying that.
@@ -175,11 +185,19 @@ final class TouchWatcher: @unchecked Sendable {
         let now = Date()
         pulses = pulses.filter { now.timeIntervalSince($0) < quietToEnd } + [now]
         if !waiting, pulses.count >= pulsesToStart {
+            interrupted = false
             waiting = true
             emit(.started)
         }
+        scheduleQuietCheck()
+    }
+
+    private func scheduleQuietCheck() {
         quietTimer?.cancel()
-        let timer = DispatchWorkItem { [weak self] in self?.finish() }
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self, self.process?.isRunning == true else { return }
+            self.finish()
+        }
         quietTimer = timer
         queue.asyncAfter(deadline: .now() + quietToEnd, execute: timer)
     }
@@ -188,7 +206,8 @@ final class TouchWatcher: @unchecked Sendable {
         quietTimer?.cancel()
         quietTimer = nil
         pulses.removeAll()
-        guard waiting else { return }
+        guard waiting || interrupted else { return }
+        interrupted = false
         waiting = false
         emit(.ended)
     }

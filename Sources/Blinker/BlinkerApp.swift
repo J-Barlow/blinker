@@ -108,8 +108,8 @@ enum CLI {
 
         Usage: Blinker [--who | --watch | --snapshot out.png [--demo] [--dark] [--scene] | --login-status | --version]
           (no flags)  run the menu bar app
-          --who       list programs connected to your key's agent right now
-          --watch     print touch waits as they happen, with who asked (Ctrl-C to quit)
+          --who       summarize connected clients without identifiers
+          --watch     print sanitized smart-card events (Ctrl-C to quit)
           --snapshot  render the menu to a PNG. It shows an empty menu (this is a new process,
                       not the running app) unless you add --demo for made-up data. --dark for
                       dark mode, --scene for the README image (desktop, menu and notification),
@@ -119,8 +119,7 @@ enum CLI {
 
     static func who() {
         let wait = Wait(began: Date(), requests: Requests.current(), looked: true)
-        if wait.requests.isEmpty { print("Nothing is connected to gpg-agent, ssh-agent or yubikey-agent right now.") }
-        for r in wait.requests { print(format(r, idle: wait.idle.contains(r))) }
+        print(diagnostic(wait.requests))
     }
 
     static func watch() {
@@ -130,29 +129,19 @@ enum CLI {
             switch event {
             case .started:
                 let wait = Wait(began: Date(), requests: Requests.current(), looked: true)
-                print("\(time.string(from: Date())) KEY WAITING FOR TOUCH")
-                if wait.likely == nil { print("  \(wait.headline)") }
-                for r in wait.requests { print(format(r, idle: wait.idle.contains(r))) }
-            case .ended: print("\(time.string(from: Date())) done")
-            case .unavailable(let why): print("\(time.string(from: Date())) can't watch: \(why)"); exit(1)
+                print("Waiting. " + diagnostic(wait.requests))
+            case .interrupted: print("Monitoring interrupted. Don’t touch the key.")
+            case .ended: print("Wait ended.")
+            case .unavailable: print("Smart-card monitoring unavailable."); exit(1)
             }
         }
         watcher.start()
         dispatchMain()
     }
 
-    private static let time: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss"
-        return f
-    }()
-
-    private static func format(_ r: Request, idle: Bool) -> String {
-        var lines = ["  \(idle ? "(idle connection) " : "")\(r.headline)",
-                     "    pid \(r.pid), connected since \(time.string(from: r.started))",
-                     "    exe \(r.exe)", "    \(r.command)"]
-        if let place = r.place { lines.append("    in \(place)") }
-        for warning in r.warnings { lines.append("    WARNING: \(warning)") }
-        return lines.joined(separator: "\n")
+    // Only fixed labels and counts can enter a shareable diagnostic.
+    static func diagnostic(_ requests: [Request]) -> String {
+        let cautions = requests.filter { $0.caution != nil }.count
+        return "Connected clients: \(requests.count), cautions: \(cautions)"
     }
 }

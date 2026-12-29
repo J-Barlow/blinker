@@ -62,9 +62,9 @@ import Testing
     #expect(!Tool(signer).isHelper(for: "commit"))
     var cli = Proc(pid: 89, ppid: 88, started: .now, name: "node")
     cli.exe = "/usr/bin/node"
-    cli.argv = ["node", "/pkg/@anthropic-ai/claude-code/cli.js"]
+    cli.argv = ["node", "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"]
     #expect(Requests.agent([cli]) == "Claude Code")
-    cli.argv = ["node", "/pkg/@openai/codex/bin/codex.js"]
+    cli.argv = ["node", "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"]
     #expect(Requests.agent([cli]) == "Codex")
     #expect(SourceArtwork.origin([cli]) == .codex)
     cli.exe = "/Applications/Claude.app/Contents/MacOS/Claude"

@@ -2,7 +2,9 @@
 # Local release checks. No GitHub Actions, installation, or publishing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-bash -n install.sh build.sh
+bash -n install.sh
+bash -n build.sh
+swiftc -typecheck scripts/stop-blinker.swift
 python3 scripts/test-installer.py
 swift test
 swift build -c release -Xswiftc -warnings-as-errors

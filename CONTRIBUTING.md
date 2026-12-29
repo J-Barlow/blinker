@@ -1,75 +1,81 @@
-# Contributing
+# Contributing to J-Barlow’s Blinker fork
 
-Thanks for helping! Blinker is small on purpose: plain SwiftUI with Swift Package Manager, no
-dependencies, and about 2,200 lines.
+[Güney’s original Blinker](https://github.com/guneysol/blinker) watches smart-card
+waits and describes the programs that might be responsible. This fork adds USB
+FIDO2 and OpenSSH detection and puts the likely action where you can see it
+while you work. See the [popup examples](README.md) for the intended result.
 
-## Development loop
+## Design choices
+
+- **Show the signal first.** A touch request can time out while Blinker looks up a process or loads an icon. Show what’s known immediately and fill in details later.
+- **Keep the action and app separate.** A terminal can push code or sign a commit. The square should change with the action. The circle should stay recognizable. Either can be unknown.
+- **Leave the user’s window alone.** Popups pass clicks through and preserve focus. Put controls and detailed explanations in the menu.
+- **Keep the app small at rest.** Prefer system events. Prepare and reuse popup panels while a key is connected. Release them on disconnect.
+- **Stay native and offline.** Use Swift Package Manager, AppKit and SwiftUI without third-party dependencies. Keep the menu bar icon in AppKit. A SwiftUI label caused update loops upstream.
+
+## Build and test
+
+Use macOS 14 or later and Xcode 16 or newer or the corresponding Command Line Tools.
 
 ```bash
-git clone https://github.com/guneysol/blinker && cd blinker
-./build.sh --open      # build build/Blinker.app and relaunch it
-swift test             # parsing, spoofing and redaction tests
+git clone https://github.com/J-Barlow/blinker.git
+cd blinker
+swift test
+swift build -c release -Xswiftc -warnings-as-errors
+./build.sh
 ```
 
-You need macOS 14 or later and Xcode 16 (or its Command Line Tools). The build must stay free of
-warnings: check locally with `swift build -c release -Xswiftc -warnings-as-errors`.
+The last command builds and signs `build/Blinker.app`. Use `./build.sh --open` to
+relaunch from there. It quits a running copy and shares its preferences.
+`./build.sh --install` replaces the installed app. The inherited `install.sh`
+downloads the upstream release.
 
-### Debug commands
+## Where to make a change
+
+| Area | Files under [Sources/Blinker](Sources/Blinker) |
+| --- | --- |
+| Smart-card presence and driver events | CardPresence.swift, TouchWatcher.swift |
+| USB keepalives, device clients and OpenSSH helpers | FIDOWatcher.swift |
+| Processes, agent sockets, Git and SSH interpretation | Processes.swift, Requests.swift, TouchReason.swift |
+| Combining signals, alert priority, history and Stop | Activity.swift, Store.swift |
+| Popup panels and local app icons | TouchBanner.swift, SourceArtwork.swift |
+| Action colors, symbols and previews | PopupColors.swift, AppearanceEditor.swift |
+| Menu bar, settings and activity details | StatusBar.swift, Views.swift |
+| Startup, command-line tools and demo scenes | BlinkerApp.swift, DemoScene.swift |
+
+## Review a change
+
+1. **Requester labels.** Prefer executable paths. Treat names, arguments, folders and branches as untrusted. Pass process text through `Sanitize` and keep raw commands out of alerts and history. Check installation paths before matching filenames or script suffixes. Use the sanitized activity fields in local notifications and keep warnings first. Identify T3 Code only when its executable appears above the agent in the process tree. Include a lookalike case alongside a genuine example when adding recognition.
+2. **Overlapping requests.** Keep all connected smart-card candidates visible. Check unknown sources, multiple clients, muted categories and cancellation priority. Preserve the ownership, start time and connection checks in `Store.stop`.
+3. **Idle behavior.** Check with the key unplugged, connected but idle, and waiting. The SSH watcher samples briefly after a client change. It rechecks every 50 ms while the helper is open or device event registration has failed. Exercise that fallback separately from normal idle operation.
+4. **Popup behavior.** Try **⋯ → Test Popup** and an Appearance preview. Check focus, click-through, contrast, long labels and multiple displays. Test reconnect and wake for watcher changes.
+
+Add regression cases in [Tests/BlinkerTests](Tests/BlinkerTests). For a pull
+request, target [J-Barlow/blinker](https://github.com/J-Barlow/blinker) for
+fork changes. Describe what you observed, what you changed and which hardware
+you actually tested. The in-app bug link goes to the original project.
+
+## Diagnostics
 
 ```bash
 B=build/Blinker.app/Contents/MacOS/Blinker
-$B --who      # programs connected to your key's agent right now, and how Blinker describes them
-$B --watch    # print each touch wait as it happens, with everything Blinker found
-$B --snapshot out.png --demo [--dark]           # render the menu with made-up data
-$B --snapshot out.png --demo --scene [--dark]   # the README image: desktop, menu and notification
+"$B" --login-status
+"$B" --who
+"$B" --watch
+"$B" --snapshot menu.png --demo
+"$B" --snapshot scene.png --demo --scene --dark
 ```
 
-To trigger a real wait, run something that needs your key, such as `ssh -T git@github.com`
-(with your SSH key's touch policy on: `ykman openpgp info`), and watch `--watch`. The app logs
-its own events, without any commands or paths:
-`log stream --level info --predicate 'subsystem == "io.github.guneysol.blinker"'`.
+`--who` prints client and caution counts. `--watch` reports smart-card events
+with the same summary until you press Control-C. Keep diagnostics limited to
+fixed messages, counts, flags and status codes. Use demo snapshots for public
+examples. Review raw system logs and screenshots separately before sharing.
 
-Never paste real `--who`, `--watch` or non-demo `--snapshot` output into issues or PRs without checking it first. It
-includes project paths, branch names and requester metadata.
+## Full local check
 
-## Local release verification
-
-No GitHub Actions or paid CI is required or configured. Run on your Mac:
-
-```bash
-bash scripts/check-release.sh
-```
-
-Requires Python 3 and GnuPG in addition to the Swift toolchain. Installer tests use a temporary
-keyring and disposable signed fixtures; they do not use your signing key or install anything.
-The check builds the app and verifies its bundle signature. Keep output with the draft release.
-See [the v0.1.3 release checklist](docs/releases/v0.1.3.md) for manual hardware and publication steps.
-
-## Where things live
-
-| File | What it does |
-|---|---|
-| `Sources/Blinker/TouchWatcher.swift` | Streams the system log and turns time-extension lines into "waiting" and "done" |
-| `Sources/Blinker/Processes.swift` | Reads processes, argv, working directories and sockets from the kernel |
-| `Sources/Blinker/Requests.swift` | Finds the agent's clients and describes them. **Add an agent or tool here** |
-| `Sources/Blinker/Store.swift` | App state, notifications and Stop |
-| `Sources/Blinker/StatusBar.swift` | The menu bar item, its icon and the menu panel (AppKit) |
-| `Sources/Blinker/Views.swift` | The menu's contents (SwiftUI) |
-| `Sources/Blinker/DemoScene.swift` | Mock desktop for README images (`--scene`) |
-| `Sources/Blinker/BlinkerApp.swift` | App entry point and debug commands |
-| `Tests/BlinkerTests` | Unit tests |
-| `scripts/make-icon.swift` | Draws the app icon: `swift scripts/make-icon.swift` |
-
-## Ground rules
-
-- **Untrusted text stays untrusted.** Anything read from a process (argv, names, paths, branch
-  names) goes through `Sanitize` before it's shown. Don't present it as verified, and never put
-  the full command in a notification.
-- **Identify by path, never by name.** A process can call itself anything. Changes to how
-  requesters are recognized need a test in `Tests/BlinkerTests` showing that the spoofed version
-  is caught.
-- **Stop must never hit the wrong process.** Keep the checks in `Store.stop`.
-- **Idle cost is a feature.** No timers or polling while the key isn't waiting.
-- **Keep SwiftUI out of the menu bar icon.** It's set from AppKit on purpose: a SwiftUI
-  MenuBarExtra label caused runaway update loops twice.
-- **Keep it native, dependency-free, and offline.** No network code.
+Run `bash scripts/check-release.sh` with Python 3 and GnuPG installed. It uses
+disposable keys for the inherited installer tests, runs the Swift checks,
+builds the app and verifies its signature. It doesn’t install or publish the
+app. Record the source commit and hardware checks separately. The
+[upstream 0.1.3 notes](docs/releases/v0.1.3.md) explain which release checks
+belong to the original project.

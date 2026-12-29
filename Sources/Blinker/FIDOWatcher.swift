@@ -33,13 +33,37 @@ struct SSHProbeSchedule {
     }
 }
 
+// Channel numbers are scoped to a physical HID interface. The callback
+// sender is used only as an opaque identity while the device is attached.
+struct HIDChannel: Hashable {
+    let device: UInt
+    let channel: UInt32
+}
+
+struct HIDWaits {
+    private var channels: [HIDChannel: Date] = [:]
+    var isEmpty: Bool { channels.isEmpty }
+    mutating func receive(_ event: FIDOEvent, device: UInt) {
+        channels[HIDChannel(device: device, channel: event.channel)] = event.waiting ? Date() : nil
+    }
+    func belongs(to device: UInt) -> Bool {
+        !channels.isEmpty && channels.keys.allSatisfy { $0.device == device }
+    }
+    mutating func detach(_ device: UInt) {
+        channels = channels.filter { $0.key.device != device }
+    }
+    mutating func expire() {
+        channels = channels.filter { $0.value.timeIntervalSinceNow > -0.7 }
+    }
+}
+
 @MainActor
 final class FIDOWatcher {
     private let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
-    private var pending: [UInt32: Date] = [:]
+    private var pending = HIDWaits()
     private var timeout: Timer?
     private var port: IONotificationPortRef?
-    private var interests: [ObjectIdentifier: io_object_t] = [:]
+    private var interests: [UInt: io_object_t] = [:]
     private var sshTimer: Timer?
     private var probes = SSHProbeSchedule()
     private var running = false
@@ -60,6 +84,10 @@ final class FIDOWatcher {
               sshOnly || devices.count == 1 else { return [] }
         var result = Set<pid_t>()
         for device in devices {
+            if !sshOnly {
+                let id = UInt(bitPattern: ObjectIdentifier(device))
+                guard pending.belongs(to: id) else { return [] }
+            }
             var children: io_iterator_t = 0
             guard IORegistryEntryGetChildIterator(IOHIDDeviceGetService(device), kIOServicePlane,
                                                   &children) == KERN_SUCCESS else { continue }
@@ -116,11 +144,12 @@ final class FIDOWatcher {
                 Unmanaged<FIDOWatcher>.fromOpaque(context).takeUnretainedValue().detach(device)
             }
         }, context)
-        IOHIDManagerRegisterInputReportCallback(manager, { context, result, _, _, _, bytes, count in
-            guard result == kIOReturnSuccess, let context, count >= 8,
+        IOHIDManagerRegisterInputReportCallback(manager, { context, result, sender, _, _, bytes, count in
+            guard result == kIOReturnSuccess, let context, let sender, count >= 8,
                   let event = FIDOEvent(UnsafeBufferPointer(start: bytes, count: count)) else { return }
+            let id = UInt(bitPattern: sender)
             MainActor.assumeIsolated {
-                Unmanaged<FIDOWatcher>.fromOpaque(context).takeUnretainedValue().receive(event)
+                Unmanaged<FIDOWatcher>.fromOpaque(context).takeUnretainedValue().receive(event, device: id)
             }
         }, Unmanaged.passUnretained(self).toOpaque())
         IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
@@ -132,7 +161,7 @@ final class FIDOWatcher {
     }
 
     private func attach(_ device: IOHIDDevice) {
-        let id = ObjectIdentifier(device)
+        let id = UInt(bitPattern: ObjectIdentifier(device))
         guard running, interests[id] == nil else { return }
         var token: io_object_t = 0
         if let port {
@@ -152,13 +181,22 @@ final class FIDOWatcher {
     }
 
     private func detach(_ device: IOHIDDevice) {
-        if let token = interests.removeValue(forKey: ObjectIdentifier(device)), token != 0 {
+        let id = UInt(bitPattern: ObjectIdentifier(device))
+        if let token = interests.removeValue(forKey: id), token != 0 {
             IOObjectRelease(token)
         }
         if interests.isEmpty {
             clearWaits()
             presenceChanged?(false)
         } else {
+            if !pending.isEmpty {
+                pending.detach(id)
+                if pending.isEmpty {
+                    timeout?.invalidate()
+                    timeout = nil
+                    changed(false)
+                }
+            }
             clientChanged()
         }
     }
@@ -197,7 +235,7 @@ final class FIDOWatcher {
         probes = SSHProbeSchedule()
         timeout?.invalidate()
         timeout = nil
-        if !pending.isEmpty { pending.removeAll(); changed(false) }
+        if !pending.isEmpty { pending = HIDWaits(); changed(false) }
         if ssh.observe(nil) { sshChanged([]) }
     }
 
@@ -212,10 +250,10 @@ final class FIDOWatcher {
         IOHIDManagerClose(manager, 0)
     }
 
-    private func receive(_ event: FIDOEvent) {
-        guard running else { return }
+    private func receive(_ event: FIDOEvent, device: UInt) {
+        guard running, interests[device] != nil else { return }
         let idle = pending.isEmpty
-        pending[event.channel] = event.waiting ? Date() : nil
+        pending.receive(event, device: device)
         if idle != pending.isEmpty {
             changed(!pending.isEmpty)
             if idle && sshTimer == nil { clientChanged() }
@@ -226,7 +264,7 @@ final class FIDOWatcher {
             let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] timer in
                 MainActor.assumeIsolated {
                     guard let self else { timer.invalidate(); return }
-                    self.pending = self.pending.filter { $0.value.timeIntervalSinceNow > -0.7 }
+                    self.pending.expire()
                     if self.pending.isEmpty {
                         timer.invalidate()
                         self.timeout = nil

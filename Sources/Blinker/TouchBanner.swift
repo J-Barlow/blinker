@@ -7,6 +7,15 @@ final class TouchBanner {
         .withSymbolConfiguration(.init(pointSize: 17, weight: .semibold))
     private var loading: SourceArtwork?
     private var testing = false
+    var hiddenForPrivacy = false {
+        didSet {
+            if hiddenForPrivacy {
+                preview?.invalidate()
+                testing = false
+                panels.forEach { $0.orderOut(nil) }
+            } else if oldValue { render() }
+        }
+    }
     private var sampleRole: IconRole?
     private let colors = PopupColors()
 
@@ -40,6 +49,7 @@ final class TouchBanner {
     }
 
     func test(_ role: IconRole? = nil) {
+        guard !hiddenForPrivacy else { return }
         sampleRole = role
         testing = true
         render()
@@ -58,6 +68,7 @@ final class TouchBanner {
     }
 
     private func render(preparing: Bool = false) {
+        guard !hiddenForPrivacy else { return }
         let initial = preparing ? Activity.checking(.fido) : nil
         guard let message = initial ?? activity?.popup ?? (testing ? Activity(kind: .fido, title: "Blinker test",
                 detail: sampleRole?.rawValue ?? "This is a preview.", artwork: .application("/System/Applications/Utilities/Terminal.app")) : nil) else {
@@ -78,6 +89,7 @@ final class TouchBanner {
                 let frame = NSRect(x: round(area.midX - 208), y: area.maxY - 148, width: 416, height: 126)
                 let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                                     backing: .buffered, defer: false)
+                panel.canBecomeVisibleWithoutLogin = false
                 panel.level = .statusBar
                 panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
                 panel.hidesOnDeactivate = false
@@ -136,6 +148,19 @@ final class TouchBanner {
                   let body = view.viewWithTag(2) as? NSTextField,
                   let purpose = view.viewWithTag(4) as? NSImageView,
                   let app = view.viewWithTag(5) as? NSImageView else { continue }
+            let tagged = message.caution != nil && !message.cancelled
+            if tagged && view.viewWithTag(6) == nil {
+                let tag = NSTextField(labelWithString: "⚠ Warning")
+                tag.tag = 6
+                tag.font = .systemFont(ofSize: 11, weight: .semibold)
+                tag.textColor = NSColor(srgbRed: 1, green: 0.8, blue: 0.36, alpha: 1)
+                tag.alignment = .center
+                tag.wantsLayer = true
+                tag.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.17).cgColor
+                tag.layer?.cornerRadius = 8
+                view.addSubview(tag)
+            }
+            view.viewWithTag(6)?.isHidden = !tagged
             heading.stringValue = message.title
             body.stringValue = message.detail
             purpose.layer?.backgroundColor = fill.cgColor
@@ -154,7 +179,7 @@ final class TouchBanner {
                 ceil(label.cell?.cellSize(forBounds: bounds).height ?? 24) + 2
             }
             let h1 = height(heading), h2 = height(body)
-            let total = max(76, h1 + h2 + 26)
+            let total = max(tagged ? 90 : 76, h1 + h2 + 26)
             let y = floor((total - h1 - h2 - 3) / 2)
             var frame = panel.frame
             frame.origin.y = frame.maxY - total
@@ -162,11 +187,14 @@ final class TouchBanner {
             if panel.frame != frame { panel.setFrame(frame, display: false) }
             heading.frame = NSRect(x: 116, y: y + h2 + 3, width: width, height: h1)
             body.frame = NSRect(x: 116, y: y, width: width, height: h2)
-            purpose.frame = NSRect(x: 14, y: floor(total / 2) - 22, width: 44, height: 44)
-            app.frame = NSRect(x: 66, y: floor(total / 2) - 19, width: 38, height: 38)
+            let iconY = floor(total / 2) + (tagged ? 10 : 0)
+            view.viewWithTag(6)?.frame = NSRect(x: 22, y: iconY - 43, width: 74, height: 17)
+            purpose.frame = NSRect(x: 14, y: iconY - 22, width: 44, height: 44)
+            app.frame = NSRect(x: 66, y: iconY - 19, width: 38, height: 38)
             if preparing {
                 view.layoutSubtreeIfNeeded()
                 view.displayIfNeeded()
+                panel.displayIfNeeded()
             } else if !panel.isVisible { panel.orderFrontRegardless() }
         }
     }

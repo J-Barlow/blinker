@@ -10,9 +10,32 @@ import UserNotifications
 /// Event names and counts only: never commands, paths or names of programs.
 let log = Logger(subsystem: "io.github.guneysol.blinker", category: "app")
 
+struct DesktopPrivacy {
+    enum Reason { case locked, asleep, inactive }
+    private var reasons: Set<Reason> = []
+
+    // A wake event must never override a lock or an inactive login session.
+    mutating func update(_ reason: Reason, active: Bool, sessionUnlocked: Bool) -> Bool {
+        if active { reasons.insert(reason) } else { reasons.remove(reason) }
+        return !reasons.isEmpty || !sessionUnlocked
+    }
+
+    static func permitsNotification(_ setting: UNNotificationSetting, hidden: Bool) -> Bool {
+        !hidden && setting == .disabled
+    }
+
+    static var unlocked: Bool {
+        guard let state = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return state[kCGSessionOnConsoleKey] as? Bool == true &&
+            state[kCGSessionLoginDoneKey] as? Bool == true &&
+            state["CGSSessionScreenIsLocked"] as? Bool != true
+    }
+}
+
 /// One touch wait, kept in memory only. Nothing is written to disk.
 struct Wait: Identifiable {
-    let id = UUID()
+    var id = UUID()
+    var interrupted = false
     let began: Date
     var ended: Date?
     var activity: Activity?
@@ -21,8 +44,20 @@ struct Wait: Identifiable {
     var looked = false
     var stopped: Set<UUID> = []
 
-    // Connection activity cannot be inferred from process age. Every connected client
-    // remains a candidate, including long-running forwarded-agent clients.
+    mutating func interrupt() {
+        interrupted = true
+        requests.removeAll()
+    }
+
+    func historySnapshot(at date: Date) -> Wait {
+        var copy = self
+        copy.id = UUID()
+        copy.ended = date
+        copy.activity = Activity.card(self)
+        return copy
+    }
+
+    // Every connected client remains a candidate regardless of process age.
     var fresh: [Request] { requests }
     var idle: [Request] { [] }
     var likely: Request? { requests.count == 1 ? requests[0] : nil }
@@ -101,7 +136,11 @@ final class Blink: ObservableObject {
 final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     @Published private(set) var current: Wait?
     @Published private(set) var history: [Wait] = []
-    @Published private(set) var problem: String?
+    @Published private(set) var problem: String? {
+        didSet {
+            if oldValue != nil && problem == nil { clearUnavailable() }
+        }
+    }
     /// macOS has notifications for Blinker turned off, so nothing would appear.
     @Published private(set) var notificationsOff = false
     @Published private(set) var launchAtLogin = false
@@ -112,7 +151,86 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     let blink = Blink()
     /// Set by StatusBar: opens the menu (when a notification is clicked).
     var onOpenMenu: (() -> Void)?
+    var onHideMenu: (() -> Void)?
+    var canShowMenu: Bool { !banner.hiddenForPrivacy && DesktopPrivacy.unlocked }
+    private var desktop = DesktopPrivacy()
+    private var unavailableID: UUID?
     private var lastTest: String?
+    private var privacyObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var privacyGeneration = 0
+
+    private func observeDesktop() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        func observe(_ center: NotificationCenter, _ name: Notification.Name, _ reason: DesktopPrivacy.Reason, hide: Bool) {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let hidden = self.desktop.update(reason, active: hide, sessionUnlocked: DesktopPrivacy.unlocked)
+                    self.setHidden(hidden)
+                }
+            }
+            privacyObservers.append((center, token))
+        }
+        observe(distributed, .init("com.apple.screenIsLocked"), .locked, hide: true)
+        observe(distributed, .init("com.apple.screenIsUnlocked"), .locked, hide: false)
+        observe(workspace, NSWorkspace.sessionDidResignActiveNotification, .inactive, hide: true)
+        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification, .inactive, hide: false)
+        observe(workspace, NSWorkspace.screensDidSleepNotification, .asleep, hide: true)
+        observe(workspace, NSWorkspace.screensDidWakeNotification, .asleep, hide: false)
+        setHidden(!DesktopPrivacy.unlocked)
+    }
+
+    private func setHidden(_ hidden: Bool) {
+        guard banner.hiddenForPrivacy != hidden else { return }
+        privacyGeneration += 1
+        banner.hiddenForPrivacy = hidden
+        if hidden {
+            onHideMenu?()
+            lastTest = nil
+            unavailableID = nil
+            center.removeAllPendingNotificationRequests()
+            center.removeAllDeliveredNotifications()
+        }
+        refreshAlerts()
+    }
+
+    private func isCurrentNotice(_ id: String) -> Bool {
+        id == notificationID?.uuidString || id == unavailableID?.uuidString || id == lastTest
+    }
+
+    private func showFallback(_ id: String, activity: Activity?) {
+        guard isCurrentNotice(id), canShowMenu else { return }
+        if let activity { banner.activity = activity }
+        else if id == lastTest { banner.test() }
+        // Monitoring failures remain visible in the status icon and menu.
+    }
+
+    private func deliver(_ request: UNNotificationRequest, fallback: Activity? = nil) {
+        guard !banner.hiddenForPrivacy else { return }
+        let generation = privacyGeneration
+        let id = request.identifier
+        Task { [weak self] in
+            guard let self else { return }
+            let settings = await center.notificationSettings()
+            guard generation == privacyGeneration, isCurrentNotice(id), canShowMenu else { return }
+            guard DesktopPrivacy.permitsNotification(settings.lockScreenSetting, hidden: banner.hiddenForPrivacy),
+                  settings.authorizationStatus == .authorized, settings.alertSetting == .enabled else {
+                showFallback(id, activity: fallback)
+                return
+            }
+            do { try await center.add(request) }
+            catch {
+                log.error("Notification delivery failed")
+                showFallback(id, activity: fallback)
+                return
+            }
+            if generation != privacyGeneration || !isCurrentNotice(id) || !canShowMenu {
+                center.removePendingNotificationRequests(withIdentifiers: [id])
+                center.removeDeliveredNotifications(withIdentifiers: [id])
+            }
+        }
+    }
 
     private let banner = TouchBanner()
     @Published private(set) var fidoWaiting = false
@@ -133,6 +251,7 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     private var chimed = false
     private var notificationID: UUID?
     private var posted: Activity?
+    private var postedRequest: UUID?
     private var recovery: Timer?
     private lazy var chime: NSSound? = {
         let sound = NSSound(named: "Tink")
@@ -160,8 +279,8 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         let items = [sshDetail, fidoDetail, card].compactMap { $0 }
         let hardware = sshDetail != nil || fidoWaiting || card != nil
         let combined = Activity.combined(items, muted: [])
-        let visible = muted.isEmpty ? combined : Activity.combined(items, muted: muted)
-        banner.activity = popups ? visible : nil
+        let visible = banner.hiddenForPrivacy ? nil : (muted.isEmpty ? combined : Activity.combined(items, muted: muted))
+        if popups { banner.activity = visible }
         if activeAlert != combined { activeAlert = combined }
         if hardware != hardwareActive {
             // Start bright without briefly installing the dim icon first.
@@ -176,7 +295,10 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             if sound { chime?.play() }
         }
         let target = notify && !popups ? visible : nil
-        guard target != posted else { return }
+        let candidate = target != nil && items.count == 1 && current?.stopped.isEmpty == true ? current?.likely : nil
+        if !popups && (target == nil || target != posted) { banner.activity = nil }
+        guard target != posted || candidate?.id != postedRequest else { return }
+        postedRequest = candidate?.id
         if let notificationID { withdraw(notificationID) }
         notificationID = nil
         posted = target
@@ -184,16 +306,13 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         let id = UUID()
         notificationID = id
         let content = UNMutableNotificationContent()
-        content.title = target.title
-        content.body = target.detail
-        if items.count == 1, let wait = current, let likely = wait.likely, wait.stopped.isEmpty {
-            content.categoryIdentifier = Self.category
-            content.userInfo = ["wait": wait.id.uuidString, "pid": Int(likely.pid),
-                                "started": likely.started.timeIntervalSince1970]
-        }
-        center.add(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil)) { [weak self] _ in
-            Task { @MainActor in if self?.notificationID != id { self?.withdraw(id) } }
-        }
+        let notice = target.notice
+        content.title = notice.title
+        content.body = notice.body
+        // Keep all process identity in memory. Only the random notice ID
+        // crosses into Notification Center.
+        if candidate != nil { content.categoryIdentifier = Self.category }
+        deliver(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil), fallback: target)
     }
 
     private var sshLookup: Task<Void, Never>?
@@ -261,6 +380,7 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
 
     func start() {
         guard presence == nil else { return }
+        observeDesktop()
         refreshAlerts()
         fido.presenceChanged = { [weak self] _ in self?.prepareBanner() }
         fidoUnavailable = !fido.start()
@@ -348,14 +468,25 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         scheduleRecovery()
     }
 
+    private func clearUnavailable() {
+        if let unavailableID { withdraw(unavailableID) }
+        unavailableID = nil
+    }
+
     func stop() {
+        privacyObservers.forEach { $0.0.removeObserver($0.1) }
+        privacyObservers.removeAll()
+        setHidden(true)
         recovery?.invalidate()
         presence?.stop()
         presence = nil
         cardGeneration += 1
         watcher?.stop()
         watcher = nil
+        current = nil
         fido.stop()
+        refreshAlerts()
+        clearUnavailable()
         banner.releaseIfIdle()
     }
 
@@ -399,14 +530,16 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     }
 
     private func handle(_ event: TouchWatcher.Event) {
-        log.info("watcher event: \(String(describing: event), privacy: .public)")
         switch event {
+        case .interrupted:
+            current?.interrupt()
+            refreshAlerts()
         case .started:
             // CCID extension logs are shared by all smart-card readers.
             // Require a connected USB YubiKey before treating them as a wait.
             guard CardPresence.connected else { return }
             problem = nil
-            let wait = Wait(began: Date())
+            let wait = Wait(began: Date(), stopped: current?.stopped ?? [])
             current = wait
             refreshAlerts()
             // Reading the process table touches the disk (for branch names), so keep it off the
@@ -430,20 +563,23 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
             scheduleRecovery()
             let content = UNMutableNotificationContent()
             content.title = "Blinker stopped watching your key"
-            content.body = reason
-            center.add(UNNotificationRequest(identifier: "unavailable", content: content, trigger: nil))
+            content.body = "Open Blinker to check smart-card monitoring."
+            clearUnavailable()
+            let id = UUID()
+            unavailableID = id
+            deliver(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil))
         }
     }
 
     private func found(_ requests: [Request], for id: UUID) {
-        if current?.id == id {
+        if current?.id == id, current?.interrupted == false {
             current?.requests = requests
             current?.looked = true
             refreshAlerts()
             log.info("found \(requests.count, privacy: .public) connected programs; notify=\(self.notify, privacy: .public)")
 
             keepLooking(id)
-        } else if let i = history.firstIndex(where: { $0.id == id }) {
+        } else if let i = history.firstIndex(where: { $0.id == id && !$0.interrupted }) {
             history[i].requests = requests // the wait was over before we finished looking
             history[i].looked = true
             let resolved = Activity.card(history[i])
@@ -458,7 +594,7 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         Task { [weak self] in
             while true {
                 try? await Task.sleep(for: .milliseconds(250))
-                guard let self, self.current?.id == id else { return }
+                guard let self, self.current?.id == id, self.current?.interrupted == false else { return }
                 let requests = await Task.detached(priority: .utility) { Requests.current() }.value
                 self.update(requests, for: id)
             }
@@ -466,13 +602,11 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     }
 
     private func update(_ fresh: [Request], for id: UUID) {
-        guard var wait = current, wait.id == id else { return }
+        guard var wait = current, wait.id == id, !wait.interrupted else { return }
         guard wait.refreshRequests(fresh) else { return }
-        if var prior = current, prior.likely != nil, prior.stopped.isEmpty,
+        if let prior = current, prior.likely != nil, prior.stopped.isEmpty,
            prior.likely?.id != wait.likely?.id {
-            prior.ended = Date()
-            prior.activity = Activity.card(prior)
-            history = Array(([prior] + history).prefix(Self.historyLimit))
+            history = Array(([prior.historySnapshot(at: Date())] + history).prefix(Self.historyLimit))
         }
         current = wait
         refreshAlerts()
@@ -491,9 +625,9 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
     @discardableResult
     func stop(_ request: Request) -> Bool {
         stopFailed = nil
-        guard let wait = current, wait.requests.contains(request),
+        guard canShowMenu, let wait = current, !wait.interrupted, wait.requests.contains(request),
               let proc = Processes.table()[request.pid], // lists only your own processes
-              abs(proc.started.timeIntervalSince(request.started)) < 0.001,
+              proc.started == request.started,
               proc.pid > 1, proc.pid != getpid(),
               Requests.isConnected(proc.pid, to: Requests.agentSocketPaths()),
               kill(proc.pid, SIGTERM) == 0
@@ -519,27 +653,9 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
 
     // MARK: - Notifications
 
-    /// Two short lines, readable at a glance: what's needed, then who wants what. A warning, if
-    /// any, comes first so it can't be pushed out of view by a long name. The repo, branch,
-    /// server and command stay in the menu: Notification Center keeps these on disk.
+    // Demo scenes use the same privacy rules as live notifications.
     nonisolated static func notificationText(_ wait: Wait) -> (title: String, body: String) {
-        if !wait.stopped.isEmpty {
-            return ("Cancellation requested",
-                    "The key is still processing the request.")
-        }
-        let ask: String
-        if wait.likely != nil || wait.askers.count == 1 {
-            // One asker, or the same request twice: say it once.
-            ask = wait.askers.first.map { wait.fresh.count > 1 ? "\($0) (\(wait.fresh.count) requests)" : $0 } ?? wait.headline
-        } else if wait.askers.isEmpty {
-            ask = wait.headline
-        } else {
-            // Several at once: the touch goes to one of them, so name them all, briefly.
-            let shown = wait.askers.prefix(2).joined(separator: "\nor ")
-            ask = wait.askers.count > 2 ? "\(shown)\nor \(wait.askers.count - 2) more" : shown
-        }
-        guard let warning = wait.fresh.lazy.flatMap(\.warnings).first else { return ("YubiKey needs a touch", ask) }
-        return ("YubiKey activity", "\(warning)\n\(ask)")
+        Activity.card(wait).notice
     }
 
     private func withdraw(_ id: UUID) {
@@ -561,36 +677,38 @@ final class Store: NSObject, ObservableObject, UNUserNotificationCenterDelegate 
         center.removeDeliveredNotifications(withIdentifiers: [lastTest].compactMap { $0 })
         let id = "test-\(UUID().uuidString)"
         lastTest = id
-        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
-            if let error { log.error("couldn't post test notification: \(error.localizedDescription, privacy: .public)") }
-            else { log.info("posted test notification") }
-        }
+        deliver(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+        let settings = await center.notificationSettings()
+        let id = notification.request.identifier
+        return await MainActor.run {
+            guard isCurrentNotice(id), canShowMenu else { return [] }
+            guard DesktopPrivacy.permitsNotification(settings.lockScreenSetting, hidden: banner.hiddenForPrivacy) else {
+                showFallback(id, activity: id == notificationID?.uuidString ? posted : nil)
+                return []
+            }
+            return [.banner, .sound]
+        }
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        // Clicking the notification itself opens Blinker's menu, to show who's asking.
-        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            await MainActor.run { onOpenMenu?() }
-            return
-        }
-        guard response.actionIdentifier == Self.stopAction,
-              let id = response.notification.request.content.userInfo["wait"] as? String else { return }
+        let id = response.notification.request.identifier
+        let action = response.actionIdentifier
         await MainActor.run {
-            // Only the wait that is still going, and only the single program it named. A banner
-            // clicked after the touch, or after a new wait began, does nothing.
-            guard notificationID?.uuidString == response.notification.request.identifier,
-                  let wait = current, wait.id.uuidString == id, let likely = wait.likely,
-                  response.notification.request.content.userInfo["pid"] as? Int == Int(likely.pid),
-                  response.notification.request.content.userInfo["started"] as? Double == likely.started.timeIntervalSince1970
-            else { return }
+            guard isCurrentNotice(id), canShowMenu else { return }
+            if action == UNNotificationDefaultActionIdentifier {
+                onOpenMenu?()
+                return
+            }
+            guard action == Self.stopAction, id == notificationID?.uuidString,
+                  let wait = current, wait.stopped.isEmpty, let likely = wait.likely,
+                  likely.id == postedRequest else { return }
             stop(likely)
         }
     }
